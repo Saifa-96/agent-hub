@@ -1,0 +1,34 @@
+{
+    "name": "@agent-hub/agent-pi",
+    "version": "1.0.0",
+    "description": "",
+    "main": "index.js",
+    "scripts": {
+        "dev": "tsx watch src/index.ts",
+        "start": "tsx src/index.ts",
+        "lint": "biome check .",
+        "lint:fix": "biome check --write .",
+        "format": "biome format --write .",
+        "typecheck": "tsc --noEmit"
+    },
+    "keywords": [],
+    "author": "",
+    "license": "ISC",
+    "type": "module",
+    "dependencies": {
+        "@agent-hub/acp-adapter": "workspace:*",
+        "@agentclientprotocol/sdk": "^2.5.0",
+        "@earendil-works/pi-coding-agent": "^1.5.2",
+        "@hono/node-server": "^2.1.6",
+        "@hono/node-ws": "^1.3.1",
+        "hono": "^4.13.17",
+        "ws": "^8.22.2"
+    },
+    "devDependencies": {
+        "@biomejs/biome": "2.5.4",
+        "@types/node": "^26.6.6",
+        "@types/ws": "^8.18.2",
+        "tsx": "^4.20.0",
+        "typescript": "^7.0.2"
+    }
+}

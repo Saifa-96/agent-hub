@@ -1,9 +1,8 @@
 {
     "name": "agent-hub",
     "private": true,
-    "packageManager": "pnpm@11.13.1",
+    "packageManager": "pnpm@12.21.0",
     "scripts": {
-        "build": "pnpm -r build",
         "typecheck": "pnpm -r typecheck",
         "test": "pnpm -r test",
         "test:watch": "pnpm -r --parallel test:watch",

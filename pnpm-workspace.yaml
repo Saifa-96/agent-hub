@@ -1,6 +1,8 @@
 ---
 packages:
-  - agent
+  - agents/*
+  - internal/*
+  - ui-dev
 allowBuilds:
   "@google/genai": true
   esbuild: true

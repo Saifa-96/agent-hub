@@ -1,5 +1,7 @@
-node_modules/
-dist/
-workspace/
-.env*
 !.env.example
+.env*
+dist/
+node_modules/
+workspace/
+.next
+.DS_Store
