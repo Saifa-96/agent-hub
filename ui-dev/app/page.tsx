@@ -13,7 +13,7 @@ import {
     ScrollArea,
     Separator,
 } from "shadcn-ui-lib/ui";
-import { Send, Square, Trash2 } from "lucide-react";
+import { Send, Trash2 } from "lucide-react";
 
 // ── 类型（和 internal/types 的 UniversalEvent 对齐，只挑展示需要的）──
 
@@ -57,16 +57,21 @@ function deltaBadgeVariant(deltaType: string): "default" | "secondary" {
 export default function Home() {
     const [message, setMessage] = useState("你好，介绍一下你自己");
     const [sessionId, setSessionId] = useState("");
-    const [events, setEvents] = useState<StreamEvent[]>([]);
+    const [events, setEvents] = useState<{ id: number; event: StreamEvent }[]>(
+        [],
+    );
     const [streaming, setStreaming] = useState(false);
     const [lastSessionId, setLastSessionId] = useState("");
-    const abortRef = useRef<AbortController | null>(null);
+    const nextEventId = useRef(0);
 
     const send = useCallback(async () => {
         if (!message.trim() || streaming) return;
 
-        const controller = new AbortController();
-        abortRef.current = controller;
+        const appendEvent = (event: StreamEvent) => {
+            const entry = { id: nextEventId.current++, event };
+            setEvents((prev) => [...prev, entry]);
+        };
+
         setStreaming(true);
         setEvents([]);
 
@@ -78,17 +83,14 @@ export default function Home() {
                     message,
                     ...(sessionId ? { session_id: sessionId } : {}),
                 }),
-                signal: controller.signal,
             });
 
             if (!response.ok || !response.body) {
                 const text = await response.text().catch(() => "");
-                setEvents([
-                    {
-                        type: "error",
-                        message: `HTTP ${response.status}: ${text.slice(0, 200)}`,
-                    },
-                ]);
+                appendEvent({
+                    type: "error",
+                    message: `HTTP ${response.status}: ${text.slice(0, 200)}`,
+                });
                 return;
             }
 
@@ -112,9 +114,14 @@ export default function Home() {
                     if (!dataLine) continue;
 
                     try {
-                        const json = JSON.parse(dataLine.slice(6)) as StreamEvent;
-                        setEvents((prev) => [...prev, json]);
-                        if (json.session_id) {
+                        const json = JSON.parse(
+                            dataLine.slice(6),
+                        ) as StreamEvent;
+                        appendEvent(json);
+                        if (
+                            json.type === "session.started" &&
+                            json.session_id
+                        ) {
                             setLastSessionId(json.session_id);
                         }
                     } catch {
@@ -123,21 +130,11 @@ export default function Home() {
                 }
             }
         } catch (err) {
-            if ((err as Error).name !== "AbortError") {
-                setEvents((prev) => [
-                    ...prev,
-                    { type: "error", message: String(err) },
-                ]);
-            }
+            appendEvent({ type: "error", message: String(err) });
         } finally {
             setStreaming(false);
-            abortRef.current = null;
         }
     }, [message, sessionId, streaming]);
-
-    const stop = useCallback(() => {
-        abortRef.current?.abort();
-    }, []);
 
     const clear = useCallback(() => {
         setEvents([]);
@@ -166,19 +163,14 @@ export default function Home() {
                             }}
                             className="flex-1"
                         />
-                        {streaming ? (
-                            <Button
-                                variant="destructive"
-                                onClick={stop}
-                                size="icon"
-                            >
-                                <Square className="size-4" />
-                            </Button>
-                        ) : (
-                            <Button onClick={send} size="icon">
-                                <Send className="size-4" />
-                            </Button>
-                        )}
+                        <Button
+                            onClick={send}
+                            disabled={streaming}
+                            size="icon"
+                            aria-label="发送"
+                        >
+                            <Send className="size-4" />
+                        </Button>
                     </div>
 
                     <div className="flex items-center gap-2">
@@ -243,8 +235,8 @@ export default function Home() {
                                     返回的每个原始事件
                                 </p>
                             )}
-                            {events.map((evt, i) => (
-                                <EventRow key={i} evt={evt} index={i} />
+                            {events.map(({ id, event }, i) => (
+                                <EventRow key={id} evt={event} index={i} />
                             ))}
                             {streaming && (
                                 <p className="animate-pulse text-muted-foreground text-sm">
