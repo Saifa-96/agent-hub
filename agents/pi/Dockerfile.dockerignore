@@ -1,0 +1,17 @@
+# Allow only backend build inputs. In particular exclude all runtime and host data.
+**
+!package.json
+!pnpm-workspace.yaml
+!pnpm-lock.yaml
+!tsconfig.base.json
+!agents/pi/package.json
+!agents/pi/tsconfig.json
+!agents/pi/src/*.ts
+!internal/types/package.json
+!internal/types/src/*.ts
+**/.env*
+**/node_modules
+**/.git
+**/.home
+**/sessions
+workspace

@@ -14,6 +14,16 @@
             "!!**/workspace"
         ]
     },
+    "css": {
+        "parser": {
+            "tailwindDirectives": true
+        }
+    },
+    "assist": {
+        "actions": {
+            "source": { "organizeImports": "off" }
+        }
+    },
     "formatter": {
         "enabled": true,
         "indentStyle": "space",

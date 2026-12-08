@@ -23,6 +23,17 @@
                 "<node_internals>/**",
                 "${workspaceFolder}/node_modules/**"
             ]
+        },
+        {
+            "name": "Attach to Docker pi",
+            "type": "node",
+            "request": "attach",
+            "address": "127.0.0.1",
+            "port": 9229,
+            "localRoot": "${workspaceFolder}",
+            "remoteRoot": "/app",
+            "sourceMaps": true,
+            "skipFiles": ["<node_internals>/**"]
         }
     ]
 }

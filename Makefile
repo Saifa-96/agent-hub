@@ -1,4 +1,4 @@
-.PHONY: dev stop
+.PHONY: dev stop ui-dev
 
 dev:
 	@bash -c '\
@@ -20,3 +20,6 @@ dev:
 stop:
 	@lsof -ti:3001 -ti:3100 | xargs kill -9 2>/dev/null || true
 	@echo "3001 / 3100 已清理"
+
+ui-dev:
+	pnpm --dir ui-dev dev

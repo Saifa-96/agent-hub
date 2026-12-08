@@ -8,57 +8,63 @@
 // ── UniversalEvent content types ──
 
 export interface ContentDelta {
-  type: 'text' | 'reasoning'
-  text: string
+    type: "text" | "reasoning";
+    text: string;
 }
 
 export interface ContentPart {
-  type: 'text' | 'tool_call' | 'tool_result' | 'reasoning' | 'status' | 'image'
-  text?: string
-  call_id?: string
-  name?: string
-  arguments?: string
-  output?: string
-  is_error?: boolean
-  label?: string
-  detail?: string
-  // image fields
-  data?: string       // base64
-  media_type?: string  // e.g. 'image/png'
+    type:
+        | "text"
+        | "tool_call"
+        | "tool_result"
+        | "reasoning"
+        | "status"
+        | "image";
+    text?: string;
+    call_id?: string;
+    name?: string;
+    arguments?: string;
+    output?: string;
+    is_error?: boolean;
+    label?: string;
+    detail?: string;
+    // image fields
+    data?: string; // base64
+    media_type?: string; // e.g. 'image/png'
 }
 
 export interface ChatImageAttachment {
-  data: string       // base64 encoded
-  media_type: string // 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'
+    data: string; // base64 encoded
+    media_type: string; // 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp'
 }
 
 export interface UniversalItem {
-  item_id: string
-  kind: 'message' | 'tool_call' | 'tool_result' | 'status'
-  role: 'user' | 'assistant' | 'tool' | null
-  status: 'in_progress' | 'completed' | 'failed'
-  content: ContentPart[]
-  /** If this item was produced inside a sub-agent, the tool_use_id of the Agent call that spawned it. */
-  parent_tool_use_id?: string | null
+    item_id: string;
+    kind: "message" | "tool_call" | "tool_result" | "status";
+    role: "user" | "assistant" | "tool" | null;
+    status: "in_progress" | "completed" | "failed";
+    content: ContentPart[];
+    /** If this item was produced inside a sub-agent, the tool_use_id of the Agent call that spawned it. */
+    parent_tool_use_id?: string | null;
 }
 
 export interface UniversalEvent {
-  type: string
-  timestamp: number
-  session_id?: string
-  // session.ended
-  reason?: 'completed' | 'error' | 'interrupted'
-  stats?: TurnStats
-  // item events
-  item?: UniversalItem
-  item_id?: string
-  delta?: ContentDelta
-  // question.requested
-  request_id?: string
-  questions?: unknown[]
-  // error
-  message?: string
-  code?: string
+    type: string;
+    timestamp: number;
+    session_id?: string;
+    // session.ended
+    reason?: "completed" | "error" | "interrupted";
+    stats?: TurnStats;
+    // item events
+    item?: UniversalItem;
+    item_id?: string;
+    delta?: ContentDelta;
+    // question.requested
+    request_id?: string;
+    questions?: unknown[];
+    // error
+    message?: string;
+    code?: string;
 }
 
 // ── Agent lifecycle types ──
@@ -71,9 +77,9 @@ export interface UniversalEvent {
  * *accounting* lives in the append-only usage ledger, not here.
  */
 export interface ContextGauge {
-  numTurns: number
-  contextTokens: number // last API call's input_tokens ≈ current context size
-  contextWindow: number // model's context window limit
+    numTurns: number;
+    contextTokens: number; // last API call's input_tokens ≈ current context size
+    contextWindow: number; // model's context window limit
 }
 
 /**
@@ -84,33 +90,33 @@ export interface ContextGauge {
  * subset is persisted on the session.
  */
 export interface TurnStats extends ContextGauge {
-  costUsd: number
-  durationMs: number
-  inputTokens: number
-  outputTokens: number
-  cacheReadTokens: number
-  cacheCreationTokens: number
+    costUsd: number;
+    durationMs: number;
+    inputTokens: number;
+    outputTokens: number;
+    cacheReadTokens: number;
+    cacheCreationTokens: number;
 }
 
 export interface AskUserRequest {
-  requestId: string
-  questions: unknown[]
+    requestId: string;
+    questions: unknown[];
 }
 
 // ── Agent info contract (GET /info) ──
 
 export interface AgentCapabilities {
-  system_prompt: boolean
-  mcp: boolean
-  skills: boolean
-  questions: boolean
-  reconnect: boolean
-  permissions: boolean
-  streaming_deltas: boolean
+    system_prompt: boolean;
+    mcp: boolean;
+    skills: boolean;
+    questions: boolean;
+    reconnect: boolean;
+    permissions: boolean;
+    streaming_deltas: boolean;
 }
 
 export interface AgentInfo {
-  agent_type: string
-  model: string
-  capabilities: AgentCapabilities
+    agent_type: string;
+    model: string;
+    capabilities: AgentCapabilities;
 }

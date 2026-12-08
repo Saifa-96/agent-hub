@@ -1,63 +1,15 @@
 # Agent Hub
 
-基于 Neutree Agent Platform 架构、使用 pi SDK 实现的 agent runtime。项目聚焦 data plane：接收 control plane 请求，运行 agent，并通过 SSE 输出标准化的 UniversalEvent 事件流。
+网页通过 HTTP/SSE 与后端对话。HTTP 服务进程直接运行 pi SDK，按工作目录在本地保存会话。
 
-## 项目结构
+`网页 → Hono POST /chat → chat → AgentSession.subscribe/prompt → UniversalEvent → SSE`
 
-```text
-agent/    pi-agent runtime（唯一的 pnpm workspace package）
-docs/     架构与 Kubernetes 设计文档
-roadmap/  实现路线
-```
+首轮省略 `session_id`。收到 `session.ended` 后，下一轮传回 `session.started` 中的 ID 即可加载历史。每轮结束时服务退订并释放 SDK 会话。同 ID 的重叠请求返回 409，未知 ID 通过 SSE 返回错误。当前范围不含中断、断线重连、事件补领和旧数据迁移。
 
-`docs/` 和 `roadmap/` 仅用于文档管理，不属于 pnpm workspace。
+## 启动
 
-## 环境要求
+宿主使用 Node 26、pnpm 12.21.0。在根目录用 `pnpm install --frozen-lockfile` 安装依赖。在当前 shell 导出所选提供商的 `PI_API_KEY`。宿主运行 pi 时，显式传入已有且可写的工作目录的绝对路径。例如，在仓库根目录运行 `WORKSPACE_DIR="${WORKSPACE_DIR:-$PWD/agents/pi}" make dev` 选择服务。此示例沿用已设置的非空路径，否则使用原先 `make dev` 启动 pi 时所在的 `agents/pi` 目录，以便续聊。`make ui-dev` 可单独启动网页（<http://localhost:3100>）。网页的 `/api/*` 会转发到宿主 3001。
 
-- Node.js 24
-- pnpm 11.13.1
+pi 独立镜像的构建、运行与卷挂载见 [agents/pi/README.md](agents/pi/README.md)。
 
-## 开始使用
-
-```bash
-cp .env.example .env
-pnpm install
-pnpm --dir agent dev
-```
-
-在根目录 `.env` 中配置 `DEEPSEEK_API_KEY`。工作目录在开发/测试时固定为 `./workspace`，生产环境固定为 `/workspace`，模型固定为 `deepseek-v4-flash`。`.env` 已被 Git 忽略。
-
-## 全局命令
-
-```bash
-pnpm build       # 构建所有 workspace package
-pnpm typecheck   # 检查所有 package 的 TypeScript 类型
-pnpm test        # 运行所有 package 的测试
-pnpm test:watch  # 监听所有 package 的测试
-pnpm lint        # 检查所有 package
-pnpm lint:fix    # 自动格式化并修复所有 package
-```
-
-## Agent 命令
-
-```bash
-pnpm --dir agent dev    # 使用 Vite 热更新启动 agent
-pnpm --dir agent start  # 运行 agent 编译产物
-```
-
-## Docker
-
-从仓库根目录构建：
-
-```bash
-docker build -f agent/Dockerfile -t agent-hub/pi-agent .
-```
-
-容器默认使用 `/workspace` 作为 agent 工作目录，并监听 `3001` 端口。
-
-## 文档
-
-- [实现路线](roadmap/step-1.md)
-- [Agent Platform data layer](docs/agent-platform-data-layer.md)
-- [Kubernetes 设计](docs/kubernetes-for-agent-hub.md)
-- [从源码到 Kubernetes：Agent 镜像构建、注册、发布与拉取](docs/container-image-to-kubernetes.md)
+根目录的 `pnpm lint`、`pnpm typecheck`、`pnpm test` 可在宿主运行。对话流程和会话布局见 [pi-agent 中文源码导读](docs/pi-agent.md)。

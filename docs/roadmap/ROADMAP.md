@@ -9,13 +9,7 @@
 
 ## 阶段 1 · 能聊天的 agent runtime（当前阶段）
 
-**目标**：`agents/pi` 作为单副本 Deployment 跑在集群里，Service 暴露，port-forward 后可以 SSE 流式对话。
-
-**范围外（刻意排除）**：PVC 持久化（会话存内存，重启即忘）、PG、MCP、多副本、租户、Ingress。
-
-**交付物**：
-- `agents/pi`：**ACP（Agent Client Protocol）agent**——用 `@agentclientprotocol/sdk` 暴露 ACP 接口（ws + session 生命周期 + 流式更新）；内部封装 pi SDK；session 注册表（多轮记忆、并发拒绝）
-- 部署清单（Deployment + Service）+ Dockerfile
+当前交付为网页通过 Hono `POST /chat` 调用进程内 pi SDK，逐轮释放会话，按原生 ID 从同一工作目录恢复历史。部署、平台控制面、中断与重连均在本阶段范围外。实现与验收见[pi-agent 中文源码导读](../pi-agent.md)。
 
 ## 阶段 2 · 期望状态接管
 
@@ -27,7 +21,7 @@
 
 ## 阶段 3 · 平台骨架：chat API 与会话真身
 
-**缺口**：会话真身在 pod 内存里（阶段 1 欠的债）；入口裸奔，多会话并发无治理。
+**缺口**：会话日志在工作区内；入口裸奔，多会话并发无治理。
 
 **交付**：自研 chat API——SSE 拦截器（流式响应穿平台、消息落 PG）、会话租约、副本寻址。
 
@@ -51,7 +45,13 @@
 
 ---
 
-## 决策记录
+## 待做的独立学习实验（暂缓）
+
+- **工作区存储与隔离**：单独做一个 Kubernetes 小实验，用同一个文件观察「两个私有工作区各挂自己的 PVC」与「同一工作区的两个 Pod 共用一个 RWX PVC」的区别。记录两个 Pod 所在节点、各自能看到哪些文件、重建后文件是否还在，以及网页通过 dufs 访问的是哪份文件。区分 RWO 的单节点限制和 RWOP 的单 Pod 限制，不把工作目录或会话 ID 当作用户隔离。本阶段不部署、不改 pi 运行时。
+
+## 历史决策记录
+
+以下 ACP / WebSocket 方案已由当前阶段的 HTTP/SSE 方案取代。
 
 - 2026-11-11：路线确立。重建对象为自有 agent platform，NAP 为参考实现。`agents/codex` 预留，待 `agents/pi` 验证后再实现。
 - 2026-11-12：**对外协议选定 ACP**（对齐 NAP：`@agentclientprotocol/sdk` + ws）。放弃自研 UniversalEvent。收益：生态互操作（Zed 等编辑器可直连）；代价：阶段 1 需理解 session/permission 回调。验收方式随之升级：用 ACP 客户端（如 Zed）直连 agents/pi 对话。
