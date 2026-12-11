@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>跟一次「查询」读懂基础版 CP</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f6f7f4; color: #20312e; font: 17px/1.75 system-ui, sans-serif; }
+    main { max-width: 780px; margin: auto; padding: 28px 16px 52px; }
+    section { background: white; padding: clamp(16px, 4vw, 28px); margin: 16px 0; border: 1px solid #ccd8d2; border-radius: 10px; }
+    h1, h2 { line-height: 1.35; margin: 0 0 .4em; } h1 { font-size: clamp(26px, 5vw, 38px); } h2 { font-size: 22px; }
+    p { margin: .55em 0; } a { color: #075a72; } a:focus-visible, summary:focus-visible { outline: 3px solid #bb6611; }
+    code, pre { font-family: ui-monospace, monospace; font-size: .91em; } code { overflow-wrap: anywhere; } pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #eff5f2; padding: 12px; }
+    .stage { font-weight: bold; color: #276659; } .checkpoint { border-left: 3px solid #458576; padding-left: 12px; } summary { cursor: pointer; } li { margin: .35em 0; }
+  </style>
+</head>
+<body><main>
+  <header>
+    <p class="stage">Agent Hub · 本仓源码导读</p>
+    <h1>跟一次「查询」读懂基础版 CP</h1>
+    <p>你在网页上点了「查询」，有时看到 500，有时看到 401，填入测试用户的 token 后才看到列表。这三种结果分别是在哪一步产生的？这就是今天要读懂的事。</p>
+    <nav aria-label="阅读顺序"><a href="#boot">① 启动</a> → <a href="#auth">② 身份</a> → <a href="#list">③ 查询</a> → <a href="#create">④ 创建作对照</a></nav>
+  </header>
+  <section id="boot">
+    <p class="stage">服务启动时，只走一次</p>
+    <h2>① 先有一个能接请求的 CP</h2>
+    <p>打开 <a href="../control-plane/src/index.ts">index.ts</a>。先不要跟进函数，只从上往下读这三行：</p>
+    <pre><code>const app = createApp(process.env.JWT_SECRET ?? "");
+await initDb();
+serve({ fetch: app.fetch, port: Number(process.env.PORT || 3000) });</code></pre>
+    <ol>
+      <li><strong>组装应用。</strong><code>createApp</code> 注册身份检查和工作区路由，现在还没有人请求列表。</li>
+      <li><strong>准备账本。</strong><a href="../control-plane/src/services/db/pool.ts"><code>initDb</code></a> 用 PostgreSQL 执行尚未应用的迁移。失败就不会走到监听端口这一步。</li>
+      <li><strong>开门。</strong><code>serve</code> 默认监听 3000，把之后到来的请求交给 <code>app.fetch</code>。点十次「查询」也不会执行十次迁移。</li>
+    </ol>
+    <p class="checkpoint"><strong>对应你看到的 500：</strong>3100 上的网页能打开，只能证明前端活着。之前 CP 没有监听 3000，前端代理连接被拒绝，返回了非 JSON 的 500。那一次请求根本没有走进 CP；这不意味着每一个 500 都是同样的原因。</p>
+  </section>
+  <section id="auth">
+    <p class="stage">点一次查询，从这里进入请求链</p>
+    <h2>② CP 怎么知道查小王，而不是查小李？</h2>
+    <p>网页请求 <code>GET /cp-api/workspaces</code>，<a href="../ui-dev/next.config.ts">Next.js 代理</a>转给 CP 的 <code>GET /api/workspaces</code>。这不是 3001 上的 pi 聊天服务。</p>
+    <p>在 <a href="../control-plane/src/app.ts">app.ts</a>，先看 <code>app.use("/*", ...)</code>。它是整个 CP 的用户认证中间件，不是专门挂在工作区路由上的。当前基础版没有公开路由，只实现 Bearer JWT 分支。它从请求头取出 <code>Bearer</code> token、验证签名和过期声明，再确认 <code>sub</code> 指向数据库里存在的非 system 用户。通过之后，真正连接到业务代码的是这两行：</p>
+    <pre><code>c.set("user", { sub: user.id, username: user.username });
+await next();</code></pre>
+    <p><code>c</code> 是<strong>这一次请求</strong>的上下文。已认证用户就放在这里，不是两个浏览器共用的全局变量。<code>JWT_SECRET</code> 用于 CP 验证签名，不交给网页。</p>
+    <p class="checkpoint"><strong>对应你看到的 401：</strong>留空 token 时直接返回 <code>{"error":"Unauthorized"}</code>，不会执行 <code>next()</code>，也不会去查工作区列表。</p>
+  </section>
+  <section id="list">
+    <p class="stage">GET · 只读</p>
+    <h2>③ 通过身份检查后，列表是怎么来的？</h2>
+    <p><a href="../control-plane/src/routes/workspaces/read.ts">routes/workspaces/read.ts</a> 里的 <code>read.get("/", ...)</code> 看起来像是匹配网站首页，其实不是。<code>app.route("/api/workspaces", workspacesReadRoutes)</code> 已给这组路由加了前缀，所以这里的 <code>/</code> 就是工作区列表。</p>
+    <p>路由读取搜索条件，再把当前用户的 <code>sub</code> 传给 <a href="../control-plane/src/services/db/workspaces.ts"><code>listWorkspaces</code></a>。决定小王能看到什么的，是这段参数化 SQL：</p>
+    <pre><code>WHERE w.user_id = $1 AND w.name ILIKE '%' || $2 || '%'</code></pre>
+    <p><code>$1</code> 是已认证用户的 ID；<code>$2</code> 是搜索词。搜索只会缩小结果，不能越过所有者条件。列表里的 <code>status</code> 来自数据库，不是这次请求去 Kubernetes 探测出来的。</p>
+    <details><summary>小王还没有工作区，成功查询后应该是 401、404，还是 200？</summary><p><strong>200，正文为 <code>[]</code>。</strong>身份有效、查询成功，只是没有匹配的行。第一次读到这里就可以停。</p></details>
+  </section>
+  <section id="create">
+    <p class="stage">POST · 写入后再查询</p>
+    <h2>④ 点「创建」之后，哪几行数据变了？</h2>
+    <p><a href="cp-database.html">打开数据库关系图和六张表的完整结构</a>，可以一边看这笔请求，一边对照工作区 ID 的外键。</p>
+    <p>还是同一条身份检查，这次走 <a href="../control-plane/src/routes/workspaces/write.ts"><code>write.post("/", ...)</code></a>。假设小王发送 <code>{"name":"笔记本"}</code>。路由先校验输入，默认是内置环境、pi 核心。接下来跟着同一个新工作区 ID 走：</p>
+    <ol>
+      <li><a href="../control-plane/src/services/placement-decision.ts"><code>chooseEnvironment</code></a> 先确认目标环境；选址失败直接返回 400，此时还没有新的工作区。</li>
+      <li><a href="../control-plane/src/services/db/workspaces.ts"><code>createWorkspace</code></a> 在内部事务中写入工作区和 pi 初始配置。两张表一起提交，才进入放置步骤。</li>
+      <li><a href="../control-plane/src/services/placement.ts"><code>placeWorkspace</code></a> 新增 <code>workspace_placements</code> 行，并在配置里记下 <code>builtin</code>。首次创建时，<code>desired_phase=running</code>、<code>spec_version=1</code>、<code>observed_version=0</code>。这表示“希望运行第 1 版规格”，不是“已经有一个运行中的 Pod”。</li>
+      <li>路由调用 <code>updateWorkspace</code> 标记 <code>starting</code>，再按 ID 读回业务记录，返回 <code>201</code>。整条创建链不是一个事务；若创建业务记录后放置失败，返回 500，前面的记录不会自动回滚。</li>
+    </ol>
+    <p class="checkpoint"><strong>回到查询：</strong>小王再次点「查询」，会看到刚才的 ID 和 <code>starting</code>。小李用自己的 token 查询，不会看到小王的这条记录。整个过程不需要 pi、runner 或 Pod；这也是为什么测试 CP 不必先跑一次模型对话。</p>
+  </section>
+  <footer>
+    <p><strong>读完的标志：</strong>你能解释两件事：为什么没带 token 的请求到不了 <code>listWorkspaces</code>；为什么成功创建工作区还不能说明 Agent 已经就绪。</p>
+    <p>想对照原版设计，再读<a href="nap-control-plane.html">《基础版 CP 与 NAP 的交接边界》</a>。想动手验证身份与列表，再看<a href="../control-plane/README.md">CP 本地实验说明</a>。先不用读 Kubernetes 部分。</p>
+  </footer>
+</main></body></html>

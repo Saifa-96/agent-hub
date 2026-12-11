@@ -15,6 +15,10 @@ const nextConfig: NextConfig = {
     async rewrites() {
         return [
             {
+                source: "/cp-api/workspaces",
+                destination: "http://127.0.0.1:3000/api/workspaces",
+            },
+            {
                 source: "/api/:path*",
                 destination: "http://127.0.0.1:3001/:path*",
             },

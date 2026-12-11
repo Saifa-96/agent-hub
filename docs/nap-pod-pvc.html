@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NAP：从用户和 Agent 定义，到工作区、Pod 和 PVC</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #f4f6fa; color: #172539; font: 16px/1.6 system-ui, sans-serif; }
+    main { max-width: 880px; margin: auto; padding: 28px 16px 40px; }
+    h1 { margin: 0; font-size: clamp(24px, 4vw, 36px); }
+    h2 { margin: 0 0 4px; font-size: 21px; }
+    p { margin: 7px 0; }
+    section { margin: 22px 0; padding: 18px; background: white; border: 1px solid #ccd6e2; border-radius: 12px; }
+    .workspace { margin: 12px 0; padding: 9px 12px 12px; border: 2px dashed #8c9bad; border-radius: 10px; }
+    .label { margin-bottom: 6px; font-size: 14px; font-weight: 650; }
+    .row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(55px, .46fr) minmax(0, 1fr); align-items: center; }
+    .pod, .claim, .empty { text-align: center; padding: 8px 4px; border-radius: 8px; }
+    .pod { border: 2px solid #2a6496; background: #eaf4fd; color: #174f7e; }
+    .claim { border: 2px solid #17705c; background: #e5f6ee; color: #115740; }
+    .empty { border: 1px dashed #8a94a0; color: #465366; }
+    .edge { text-align: center; color: #34485e; font-size: 13px; }
+    .edge b { display: block; font-size: 23px; line-height: 1; }
+    .count { color: #293e55; font-weight: bold; }
+    .callers { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; text-align: center; }
+    .callers > div { padding: 6px; background: #f0edf9; border-radius: 8px; }
+    .gate { margin: 8px 0; text-align: center; }
+    .shared { display: grid; grid-template-columns: minmax(0,1fr) minmax(55px,.46fr) minmax(0,1fr); grid-template-rows: auto auto; align-items: center; row-gap: 14px; }
+    .shared .claim { grid-column: 3; grid-row: 1 / 3; }
+    .shared svg { grid-column: 2; grid-row: 1 / 3; align-self: stretch; width: 100%; height: 100%; min-height: 65px; }
+    code { overflow-wrap: anywhere; }
+    small { color: #485b70; }
+    a { color: #175788; }
+  </style>
+</head>
+<body><main>
+  <h1>NAP 的工作区：Agent 在哪里运行，文件存在哪里？</h1>
+  <p>先跟着一个文件看清 Pod、挂载目录和 PVC，再看多个用户或会话到底共享什么。以下是 NAP <code>21a7476</code> 的源码设计，只统计 Agent Pod 和工作区主 PVC，不计控制面、runner 或可选共享存储。</p>
+  <nav aria-label="图解导航"><a href="#pod-workspace-pvc">先看挂载关系</a> · <a href="#app-spec">应用用户</a> · <a href="#shared-workspace">团队协作</a> · <a href="#replicas">弹性副本</a> · <a href="#sessions">多段会话</a> · <a href="#system-workspace">系统工作区</a> · <a href="#file-access">文件与终端边界</a></nav>
+  <section id="pod-workspace-pvc">
+    <h2>先看这一张：Pod、<code>/workspace</code> 和 PVC 是什么关系？</h2>
+    <p>假设小王建了一个名为 A 的单副本工作区。<strong>工作区 A</strong> 是 NAP 管理的对象；<strong><code>/workspace</code></strong> 是 Agent 在容器里看到的目录。虽然都叫“工作区”，它们不是同一个概念。</p>
+    <div class="workspace"><div class="label">工作区 A · 已就绪 · 1 个 Agent Pod，1 个工作区 PVC</div>
+      <div class="row"><div class="pod"><strong>Pod A：运行 Agent</strong><br>容器内的挂载点<br><code>/workspace</code></div><div class="edge">挂载<b>⟶</b></div><div class="claim"><strong>PVC A：申请持久存储</strong><br>绑定的卷保存<br><code>notes.md</code></div></div>
+    </div>
+    <p><strong>跟一次写入：</strong>Agent 写 <code>/workspace/notes.md</code>。Kubernetes 已把 PVC A 绑定的卷挂在 <code>/workspace</code>，所以这次写入落在<strong>卷根目录的 <code>notes.md</code></strong>。不是先写进 Pod 再复制到卷，也不经过 dufs。在 Codex 镜像中，<code>HOME=/workspace/.home</code> 只是同一挂载点下的子目录，不是第二块卷。</p>
+    <h3 id="workspace-at-start">新 Pod 刚启动，Agent 会先看到空目录吗？</h3>
+    <p><strong>不会先看到空目录再等文件复制过来。</strong>启动顺序是：Kubernetes 先把 PVC 绑定的卷挂到容器的 <code>/workspace</code>，再启动 Agent。这个目录是真实可访问的挂载点，不是快捷方式。镜像中该路径原有的内容在挂载期间会被遮住，不会与卷里的文件合并。</p>
+    <ul>
+      <li><strong>新 Pod，原来的卷：</strong>上一个 Pod 写下的 <code>notes.md</code> 还在卷里。新 Agent 第一次查看 <code>/workspace</code> 就能看到它。</li>
+      <li><strong>新 Pod，新的空卷：</strong>路径仍叫 <code>/workspace</code>，但里面没有原来的 <code>notes.md</code>。决定文件是否还在的是卷，不是 Pod 名或目录名。</li>
+    </ul>
+    <p class="count">先数工作区自己的主卷，再数运行副本：已运行的 static 是 1 Pod → 1 PVC；已建好卷的 static 停稳后是 0 Pod、保留原 PVC；同一弹性工作区的多个副本可以是 N Pod → 同一个 RWX PVC。</p>
+    <p><small>核对源码只看两个字段：Pod 模板的 <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/internal/k8s-provider/workspace-spec.ts#L126"><code>volumeMounts</code> 把名为 workspace 的卷挂到 /workspace</a>；同一模板的 <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/internal/k8s-provider/workspace-spec.ts#L244"><code>volumes</code> 用 claimName 指定这次使用的 PVC</a>。</small></p>
+  </section>
+  <section id="app-spec">
+    <h2>① 两个互不相关的用户，在同一个应用里点「assistant」</h2>
+    <p>应用 X 发布了一份名为 <code>assistant</code> 的 Agent 定义。下面假设小王和小李都已请求使用它，且两个工作区都以 static 单副本运行。分配发生在应用调用 <code>ensureAgent(user.id, 'assistant')</code> 时，不是每注册一个用户就起一个 Pod。</p>
+    <div class="label gate">一份 App Spec：应用 X / assistant</div>
+    <div class="callers"><div><strong>小王</strong><br>（X，assistant，小王）→ 工作区 A</div><div><strong>小李</strong><br>（X，assistant，小李）→ 工作区 B</div></div>
+    <p>控制面按 <code>(client_id, agent, user_id)</code> 查找：命中就返回已有工作区，没有才创建。数据库对 <code>workspace_id</code> 另设唯一约束，因此这里不会把两条用户记录都指向 A。虚线框是工作区，箭头表示 Pod 挂载自己的卷。</p>
+    <div class="workspace"><div class="label">工作区 A · 小王的开发区</div><div class="row"><div class="pod"><strong>Pod A</strong><br><code>/workspace</code></div><div class="edge">挂载<b>⟶</b></div><div class="claim"><strong>PVC A</strong><br>A 的工作文件及原生会话记录（如有）</div></div></div>
+    <div class="workspace"><div class="label">工作区 B · 小李的开发区</div><div class="row"><div class="pod"><strong>Pod B</strong><br><code>/workspace</code></div><div class="edge">挂载<b>⟶</b></div><div class="claim"><strong>PVC B</strong><br>B 的工作文件及原生会话记录（如有）</div></div></div>
+    <p class="count">合计：2 个工作区，2 个运行中的 Pod，2 个工作区 PVC。这里是两组 1 对 1。</p>
+    <p>两边可运行同一个 Agent 镜像，但 A 和 B 中的 <code>/workspace/notes.md</code> 是不同文件。以 NAP 的 Codex 为例：程序在镜像里，<code>HOME=/workspace/.home</code> 在各自的工作区卷内，不额外占一个公共 HOME PVC。</p>
+    <p><small>查源码：<a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/services/app-spec/workspaces.ts#L205-L234">按用户查找或创建工作区</a> · <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/migrations/155_app_workspaces.sql#L12-L17">数据库唯一约束</a> · <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/agents/codex/Dockerfile#L131-L145">Codex 镜像的 HOME</a></small></p>
+  </section>
+  <section id="shared-workspace">
+    <h2>② 两个用户共享 A：不会为小李再开一个 Pod</h2>
+    <p>这是另一种业务场景，不是图①的默认分配方式。假设小王有一个普通工作区 A，并主动把它共享给小李所在的团队。在这个普通共享入口，两人均可访问 A 内的会话；图中各开一段新对话是他们的选择，不代表只能看自己的对话：</p>
+    <div class="callers">
+      <div><strong>小王 · 所有者</strong><br>请求工作区 A，续聊 S1</div>
+      <div><strong>小李 · 获授权的团队成员</strong><br>请求工作区 A，续聊 S2</div>
+    </div>
+    <p class="gate">↓ 两个请求都先到控制面 ↓<br><strong>按调用者身份检查：这个人能访问 A 吗？</strong><br>有权限才路由到 A；只知道会话 ID 不能代替授权。</p>
+    <div class="workspace"><div class="label">工作区 A · 所有者仍是小王 · 单副本</div>
+      <div class="row"><div class="pod"><strong>Pod A</strong><br>按会话 ID 接续 S1 或 S2</div><div class="edge">挂载<b>⟶</b></div><div class="claim"><strong>PVC A</strong><br>同一个 <code>/workspace</code></div></div>
+    </div>
+    <p class="count">只数 A：2 个用户，2 段对话，1 个 Pod，1 个工作区 PVC。</p>
+    <p><strong>谁在发消息，不等于用谁的资源执行。</strong>小李通过鉴权后，Agent 仍使用工作区所有者小王的凭证和模型提供商配置，用量也归属小王。S2 决定接哪段对话，不会为小李分配私有文件目录。反过来，小王若独自拥有两个运行中的私有 static 工作区，也会有两组 Pod 和 PVC，而不是一个用户只配一个 Pod。</p>
+    <h3>再对比：多一个已停止的工作区</h3>
+    <p>若在图①的基础上另建独立工作区 C，等 C 成功运行、主 PVC 已经绑定后，再通过平台停止 C 并等它完全停稳，则 A、B 不变，另外保留：</p>
+    <div class="workspace"><div class="label">工作区 C · 已停止</div><div class="row"><div class="empty">没有运行中的 Pod</div><div class="edge">未挂载</div><div class="claim"><strong>PVC C</strong><br>数据仍保留</div></div></div>
+    <p class="count">此时合计：3 个工作区，2 个运行中的 Pod，3 个工作区 PVC。</p>
+  </section>
+  <section id="replicas">
+    <h2>③ 另一种场景：同一个工作区运行两个副本</h2>
+    <p>这里不再是图①的 A 和 B。下面两个 Pod 都属于 <strong>A</strong>，是同一个弹性工作区的两个就绪副本。</p>
+    <div class="workspace"><div class="label">工作区 A · 弹性模式</div><div class="shared">
+      <div class="pod" style="grid-column:1;grid-row:1"><strong>Pod A-0</strong><br><code>/workspace</code></div>
+      <div class="pod" style="grid-column:1;grid-row:2"><strong>Pod A-1</strong><br><code>/workspace</code></div>
+      <svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="两个 Pod 均挂载右侧同一个 PVC"><g fill="none" stroke="#34485e" stroke-width="2"><path d="M0 22 H40 V50 H98 M0 78 H40 V50"/><path d="M88 44 L98 50 L88 56"/></g></svg>
+      <div class="claim"><strong>PVC A · RWX</strong><br>共享工作文件及原生会话记录（如有）</div>
+    </div></div>
+    <p class="count">合计：1 个工作区，2 个运行中的 Pod，1 个工作区 PVC。这里是多对一。</p>
+    <p><strong>都能挂卷，不等于每轮随便选 Pod。</strong>图中是已收敛到两个就绪副本的快照。普通工作区续聊优先回到原先绑定、仍就绪且未排空的副本序号；不满足条件时控制面重新选址。相同序号不保证还是原来的进程。<a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/services/replica-router.ts#L166">普通工作区的选址逻辑</a></p>
+    <p>如果两个 Pod 在不同节点上同时读写，底层存储和驱动必须支持 RWX。把 k3d 改成两个节点，不会让默认的 <code>local-path</code> 自动变成跨节点共享盘。RWX 也不负责合并两个人对同一文件的修改。</p>
+  </section>
+  <section id="sessions">
+    <h2>④ 一个工作区只有一个 Pod，却有三段对话</h2>
+    <p>回到单副本工作区 A。小王第一天新建对话 S1 和 S2，第二天又新建 S3。它们是三个不同的会话 ID，不是三个 Pod。请求可以先后来，不要求三段对话同时运行。</p>
+    <div class="workspace"><div class="label">工作区 A · 单副本 · 三段对话</div>
+      <p><strong>网页请求：</strong>带 S1 的消息、带 S2 的消息、带 S3 的消息，都由工作区 A 的同一个 Agent Pod 处理。</p>
+      <div class="row"><div class="pod"><strong>Pod A</strong><br>处理 S1、S2、S3</div><div class="edge">挂载<b>⟶</b></div><div class="claim"><strong>PVC A</strong><br>一份工作目录<br>harness 原生记录（如有）</div></div>
+    </div>
+    <p class="count">合计：1 个工作区，3 个 session，1 个运行中的 Pod，1 个工作区 PVC。会话到 Pod 是多对一；Pod 到 PVC 仍是一对一。</p>
+    <p>S1、S2、S3 是彼此独立的对话，但三段对话访问的是同一个 <code>/workspace/notes.md</code>。如果 S1 修改这个文件，S2 再读就能看见改动；S2 却不会因此自动获得 S1 的聊天记录作为模型上下文。<strong>会话分开，不等于工作文件隔离。</strong></p>
+    <p><strong>“看见聊天记录”和“恢复 Agent 上下文”是两条路。</strong>网页 → 控制面 → 数据库里的消息和内容块；harness 恢复 → 工作区卷上的原生记录。网页能读到旧消息，不保证原生记录完整可恢复。<a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/routes/workspaces/read.ts#L227">工作区消息读取入口</a></p>
+    <p>如果只替换 Pod，新 Pod 挂回 PVC A，支持原生恢复的 harness 就能按 ID 续聊；这不是把旧 Pod 内存里正在执行的任务搬过去。</p>
+  </section>
+  <section id="system-workspace">
+    <h2>⑤ 两个互不相关的用户也能共用一个 Pod 吗？</h2>
+    <p><strong>能，但要看入口。</strong>图①的应用为每个用户分配私有工作区；这里两人使用的是同一个已运行的<strong>系统工作区</strong>，不要求属于同一个团队。以单副本为例：</p>
+    <div class="callers"><div><strong>小王 → S1</strong><br>调用者是小王</div><div><strong>小李 → S2</strong><br>调用者是小李</div></div>
+    <p class="gate">↓ 系统工作区 API 按调用者列会话；读消息和续聊还要核对会话归属 ↓</p>
+    <div class="workspace"><div class="label">同一个系统工作区 · 单副本</div><div class="row"><div class="pod"><strong>同一个 Agent Pod</strong><br>两轮的 cwd 都是 <code>/workspace</code></div><div class="edge">挂载<b>⟶</b></div><div class="claim"><strong>同一个工作区 PVC</strong><br>没有按 S1、S2 分卷</div></div></div>
+    <p class="count">2 名已认证用户，2 段有调用者归属的会话，1 个运行中的 Pod，1 个工作区 PVC。</p>
+    <p>小李用自己的身份从系统工作区 API 读取小王的 S1 或继续 S1，服务会返回 404。但<strong>限制 API 上能看哪段历史，不等于隔离 Agent 执行工具时能看哪些文件</strong>。控制面下发聊天请求时没有随调用者切换操作系统用户或 cwd。不能把这里的共享 Pod 当成两套私有文件环境。</p>
+    <p><small>查源码：<a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/routes/system-workspaces.ts#L35-L76">系统入口按调用者读取会话</a> · <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/routes/system-workspaces.ts#L87-L132">续聊检查和发给 Agent 的请求</a> · <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/routes/system-workspaces.ts#L166-L171">新会话关联调用者</a> · <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/agents/claude-code/src/agent.ts#L322-L334">原生执行的 cwd 和 resume</a></small></p>
+  </section>
+  <section id="file-access">
+    <h2>⑥ dufs 和 ttyd 能把同一个 Agent 变成两个私有执行环境吗？</h2>
+    <p><strong>都不能。<code>dufs</code> 给人类网页看文件，<code>ttyd + tmux</code> 给人类网页开交互终端；两者都不是 K8s sidecar 容器，也不负责隔离执行。</strong>它们都由 Agent 主容器以同一个 <code>node</code> 用户作为子进程启动，最终面对的是同一个 <code>/workspace</code>：</p>
+    <div class="workspace"><div class="label">同一工作区 A 的 /workspace（同一个容器、同一个 OS 用户）</div>
+      <p>网页「文件」面板 → 控制面检查工作区权限 → Agent <code>:3001</code> 文件路由 → 容器内 <code>dufs (:8000)</code> → <code>/workspace/notes.md</code></p>
+      <p>网页「终端」面板 → 控制面检查工作区权限 → Agent <code>:3001/terminal/ws</code> → 容器内 <code>ttyd (:7681) + tmux</code> → 在 <code>/workspace</code> 打开交互 shell</p>
+      <p>Agent 原生工具 → 直接调操作系统文件 / 进程接口读写 <code>/workspace</code>（<strong>既不经过 dufs，也不经过 ttyd</strong>）</p>
+    </div>
+    <p><strong>刷新网页 vs 换掉 Pod：</strong>Pod 存活时刷新浏览器，<code>ttyd</code> 靠 <code>tmux new-session -A -s &lt;面板名&gt;</code> 接回仍在运行的终端进程；一旦替换 Pod 或工作区停机重建，<code>tmux</code> 进程随旧容器消失，但写进 <code>/workspace</code> 的文件仍随 PVC 保留。</p>
+    <p>系统聊天入口只授权该调用者与系统 Agent 对话，并不因此授予普通文件面板或网页终端的访问权。如果只想跨工作区共享某个目录，NAP 另有 AFS 挂载和授权。App Spec 中声明的共享目录<strong>每个应用用户各有一份</strong>，可以让该用户的不同 Agent 工作区按只读或读写方式协作。这不等于不同用户共用一个可写 HOME，也不等于用 dufs 或 ttyd 对同一个工作区里的会话做隔离。</p>
+    <p><small>查源码：<a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/agents/claude-code/src/index.ts#L109-L148">Agent 容器内启动 ttyd 与 dufs</a> · <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/agents/claude-code/src/server.ts#L396-L433">Agent 代理 /terminal/ws 到 7681</a> · <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/routes/workspaces/agent.ts#L76-L89">控制面工作区访问检查</a> · <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/routes/workspaces/agent.ts#L840-L870">控制面终端 WebSocket 转发</a> · <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/packages/server-sdk/README.md#L65-L89">App Spec 的共享目录与用户范围</a></small></p>
+  </section>
+  <p><strong>记住：</strong>对工作区自己的主数据卷，NAP 按工作区选 PVC，而不是按用户或会话选。运行中的 static 通常是 <strong>1 Pod → 1 PVC</strong>；已运行并建好卷的工作区停稳后是 <strong>0 Pod，原 PVC 保留</strong>；弹性模式可以是 <strong>N Pod → 1 PVC</strong>。这不是 Kubernetes 对所有 Pod 的通用限制。</p>
+  <small>源码对照（NAP 21a7476）：<a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/lib/workspace-access.ts">访问权限与运行身份</a> · <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/internal/k8s-provider/static-workload.ts">static 工作负载</a> · <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/internal/k8s-provider/auto-scaling-workload.ts">弹性工作负载</a> · <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/internal/k8s-provider/workspace-spec.ts">Pod 和卷如何挂载</a></small>
+</main></body>
+</html>

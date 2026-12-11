@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>怎样用 Claude Code 读懂陌生代码库？｜中文导读</title>
+  <style>
+    :root { color-scheme: light dark; }
+    body { margin: 0 auto; max-width: 44rem; padding: 2rem 1.25rem 4rem; font: 17px/1.8 system-ui, sans-serif; }
+    h1, h2 { line-height: 1.35; } h2 { margin-top: 2rem; font-size: 1.25rem; }
+    a { color: LinkText; } code { font-size: .94em; } blockquote { border-inline-start: .22rem solid #61927d; padding-inline-start: 1rem; margin-inline: 0; }
+    table { width: 100%; border-collapse: collapse; } th, td { text-align: left; padding: .4rem; border-bottom: 1px solid #949494; }
+  </style>
+</head>
+<body><main><article>
+  <header>
+    <p>读源码的方法 · 中文导读（非全文翻译）</p>
+    <h1>怎样用 Claude Code 读懂一个陌生的代码库？</h1>
+    <p>原文：Brian，<a href="https://reposquare.com/understand-codebase-claude-code/" lang="en">How Do I Use Claude Code to Understand a New Codebase?</a>。前三节用中文概括作者对 Dramatiq 2.2.1 的实验；最后一节是针对 NAP 的练习，不是原文内容。</p>
+  </header>
+  <section><h2>先出一道可能被答错的题</h2>
+    <p>如果你问“这个项目怎么工作”，很难判断一篇长回答到底对不对。Brian 换了个问法：他选定 Python 任务队列 Dramatiq 的一个版本，准备八道能从源码里核实的问题，还问了一个带错误前提的问题：“内置的 cron 调度器在哪里配置？”正确答案不是某个文件路径，而是这个版本没有内置这个功能。</p>
+    <p>另一个例子是默认消息代理。只说“RabbitMQ”并不完整：源码还处理了没有安装其依赖时回退到 Redis 的情况。读版本号、搜到函数名和看懂实际分支，是三件不同的事。</p>
+  </section>
+  <section><h2>什么时候值得先画代码地图？</h2>
+    <p>作者比较了直接查源码和先看模块地图再查源码。查一个默认配置时，搜索本来就能直达答案；追踪一条消息从发送到确认消费时，才需要知道接下来该去哪一个模块。</p>
+    <table><caption>作者当次实验的中位耗时，不是普遍的性能保证</caption><thead><tr><th scope="col">任务</th><th scope="col">直接查源码</th><th scope="col">先看地图</th></tr></thead><tbody><tr><th scope="row">查一个明确事实</th><td>5.8 秒</td><td>6.6 秒</td></tr><tr><th scope="row">追踪消息生命周期</th><td>16.3 秒</td><td>10.7 秒</td></tr></tbody></table>
+  </section>
+  <section><h2>最值得借鉴的不是速度，而是怎样发现漏读</h2>
+    <p>一次追踪 <code>.send()</code> 的回答漏掉了延迟队列。叙述依然流畅，因为每个函数名看上去都能接上下一个。追问后才发现，Agent 没有读到证明那一步的函数体。另一次回答靠地图补上了中间环节：结论对了，但地图并不是对源码的独立验证。</p>
+    <blockquote>读调用链时，挑一条箭头问：“是哪一行把这个值交给下一个函数？有没有一种输入会走另一条路？”能回答这两个问题，比多列十个文件名更有用。</blockquote>
+  </section>
+  <section><h2>应用到 NAP：一轮学习只验证一个预测</h2>
+    <p>以下是为我们自己的项目设计的提问。先预测，再让 Agent 揭晓；不要一开始就让它写实现。</p>
+    <blockquote>在 NAP 提交 <code>21a7476</code>，一个新工作区的期望状态是 running，规格版本是 1，已观测版本是 0。请只指出 runner 在哪个函数、哪个条件下选择下一步动作，先不要告诉我结果。等我预测后，再展示实际分支和写回观测的那一行。</blockquote>
+    <p>最后自己辨别：“规格版本已写回”和“Pod 已经 Ready”是同一个断言吗？拿不准时，去看<a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/internal/env-runner-core/reconcile.ts#L183-L199">固定版本的实际分支</a>，而不是再读一次架构概述。</p>
+  </section>
+</article></main></body>
+</html>

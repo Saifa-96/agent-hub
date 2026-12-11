@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useRef, useState } from "react";
 import {
     Badge,
@@ -143,6 +144,9 @@ export default function Home() {
 
     return (
         <main className="mx-auto flex min-h-screen w-[800px] max-w-full flex-col gap-4 p-6">
+            <Link href="/cp" className="text-sm underline">
+                控制面：创建与查询工作区 →
+            </Link>
             {/* ── 请求区 ── */}
             <Card>
                 <CardHeader>

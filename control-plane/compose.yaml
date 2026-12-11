@@ -1,0 +1,29 @@
+# Local workspace API lab only. Production can run the CP image with an external DB.
+name: agent-hub-cp-lab
+services:
+  db:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_USER: cp
+      POSTGRES_DB: agent_hub_cp
+      POSTGRES_PASSWORD: ${CP_LAB_DB_PASSWORD:?export a URL-safe CP_LAB_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cp -d agent_hub_cp"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  cp:
+    build: .
+    init: true
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://cp:${CP_LAB_DB_PASSWORD:?required}@db:5432/agent_hub_cp
+      JWT_SECRET: ${CP_LAB_JWT_SECRET:?export a strong CP_LAB_JWT_SECRET}
+    ports:
+      - "127.0.0.1:3000:3000"
+volumes:
+  pgdata:

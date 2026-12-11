@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>基础版 CP：第一次创建工作区，再把它查出来</title>
+  <style>
+    :root { color-scheme: light; --ink:#1a2b39; --soft:#465a68; --line:#cedbdc; --accent:#006557; }
+    * { box-sizing:border-box; } body { margin:0; font:17px/1.75 system-ui,sans-serif; background:#f6f8f6; color:var(--ink); }
+    main { max-width:840px; margin:auto; padding:32px 18px 70px; } h1,h2,h3 { line-height:1.35; } h1 { font-size:clamp(29px,5vw,43px); margin:.2em 0; } h2 { margin-top:0; font-size:24px; } h3 { font-size:18px; }
+    section { margin:22px 0; padding:clamp(15px,3vw,26px); background:white; border:1px solid var(--line); border-radius:12px; }
+    .kicker,dt { color:var(--accent); font-weight:700; } a { color:#055a81; } a:focus-visible,summary:focus-visible { outline:3px solid #e08810; outline-offset:3px; }
+    .story { margin:16px 0; padding:10px 16px; background:#e8f4ed; border-left:4px solid var(--accent); }
+    nav { display:flex; flex-wrap:wrap; gap:6px 16px; } code { font: .9em ui-monospace,monospace; overflow-wrap:anywhere; background:#eff3f4; padding:1px 4px; border-radius:4px; }
+    .flow { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px; padding:0; list-style:none; } .flow li { padding:12px; border:1px solid var(--line); border-radius:8px; } .flow b { display:block; color:var(--accent); }
+    dl { margin:0; } dt { margin-top:12px; } dd { margin:2px 0; } details { margin-top:14px; border-top:1px solid var(--line); padding-top:9px; } summary { cursor:pointer; font-weight:650; } .note { font-size:.92em; color:var(--soft); } li+li { margin-top:4px; } .flow li { margin:0; }
+  </style>
+</head>
+<body><main>
+  <header>
+    <div class="kicker">Agent Hub · 控制面第一课</div>
+    <h1>小王创建了「笔记本」。现在到底有什么？</h1>
+    <p>这次先不启动 pi，也不碰 Kubernetes。假设小王已是数据库里的用户，并持有有效凭证。沿着他的两次 HTTP 请求，看基础版 CP 怎样把一个工作区写进 PostgreSQL，再只把属于他的工作区列给他。</p>
+    <p class="story"><strong>本仓已写：</strong>私有工作区的创建、查询和运行期望入账。<strong>尚未实现：</strong>runner、Pod 创建、就绪状态回报、经 CP 转发聊天。下文是按源码推演的例子，不是运行日志。</p>
+    <p>如果刚在网页上点过「查询」，可以先读<a href="cp-code-walkthrough.html">跟一次「查询」读懂基础版 CP</a>，再回来看 NAP 的设计。</p>
+    <nav aria-label="阅读导航"><a href="#map">先分清三件事</a><a href="#create">第一次请求：创建</a><a href="#ledger">看数据库</a><a href="#query">第二次请求：查询</a><a href="#feedback">NAP 接下来做什么</a></nav>
+  </header>
+  <section id="map">
+    <h2>先认三位参与者，不背术语表</h2>
+    <ol class="flow">
+      <li><b>① 控制面（CP）</b>接收小王的请求，在数据库记下工作区和运行期望。</li>
+      <li><b>② 环境里的 runner</b>读到属于本环境的期望，和现状比较，需要时请求 Kubernetes 创建资源。</li>
+      <li><b>③ Kubernetes</b>让工作负载运行。runner 观察结果、回写数据库，CP 再据此更新页面状态。</li>
+    </ol>
+    <p>这里有两次交接：<strong>去程是「希望怎样」，回程是「实际怎样」</strong>。它们不是一个同步函数。CP 接受了请求，不等于 Kubernetes 已经把事情做完。</p>
+  </section>
+  <section id="create">
+    <div class="kicker">本仓实现 · 第一次请求</div>
+    <h2>创建：小王只需要给工作区起个名字</h2>
+    <p>请求是 <code>POST /api/workspaces</code>，正文是 <code>{"name":"笔记本"}</code>。不要传小王的用户 ID：<strong>谁是所有者，由认证决定，不是客户端自己填。</strong></p>
+    <ol>
+      <li><strong>确认是谁。</strong><a href="../control-plane/src/app.ts">认证入口</a>校验 Bearer JWT，并用其中的 <code>sub</code> 找已有用户。没有有效身份就返回 401。注册、登录和签发 token 不在本课范围。</li>
+      <li><strong>先选环境。</strong><a href="../control-plane/src/routes/workspaces/write.ts">写路由</a>先校验输入格式，再把可选的环境 ID 和调用者身份交给 <a href="../control-plane/src/services/placement-decision.ts"><code>chooseEnvironment</code></a>。没选时用 builtin；当前只放行已登记、可见的内置环境。未知、不可访问或尚不支持的目标都在落库前被拒绝。</li>
+      <li><strong>写业务记录。</strong>路由调用 <a href="../control-plane/src/services/db/workspaces.ts"><code>createWorkspace</code></a>，生成工作区 ID（下文简称 W），在函数内部用一笔事务写入业务记录和 W 的 pi 配置。</li>
+      <li><strong>写运行期望。</strong>路由调用 <a href="../control-plane/src/services/placement.ts"><code>placeWorkspace</code></a>，记录「W 应在 builtin 运行」。写路由接着标记 W 的状态为 <code>starting</code>，按 ID 读回后返回 <code>201</code>。后续写 placement 若失败，之前提交的业务记录不会自动撤销。</li>
+    </ol>
+    <details><summary>和 NAP 的创建流程哪里相同，哪里不同？</summary><p>相同的是「先有工作区 ID，再按该 ID 写期望」，创建接口不负责建 Pod。<a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/routes/workspaces/write.ts#L100-L198">NAP 原路由</a>支持更多环境、模板和技能。两边都先选址，先提交业务记录与初始配置，再放置、标记 starting、读回；整条路由不是单一事务。</p></details>
+  </section>
+  <section id="ledger">
+    <div class="kicker">第二课 · 跟着同一个 W</div>
+    <h2>为什么业务表已经有 W，还要另一张交接单？</h2>
+    <p>业务表回答「小王拥有什么」。placement 回答「<strong>哪个环境应该把 W 变成什么样，以及落实到了哪一版</strong>」。这张表以 <code>workspace_id</code> 为主键，每个工作区一行。它不是每收到一次事件就追加一条的任务日志。</p>
+    <p>把 W 想成同一张订单的编号。<a href="../control-plane/migrations/001_basic_workspaces.sql">本地迁移</a>有五张业务表，但这一次创建只新增下面三行：</p>
+    <dl>
+      <dt>① workspaces：小王拥有的对象</dt>
+      <dd><code>id=W</code>、<code>name=笔记本</code>、<code>user_id=小王的用户 ID</code>、<code>status=starting</code>。这是查询工作区时看到的业务状态。</dd>
+      <dt>② workspace_config：W 用什么运行</dt>
+      <dd><code>workspace_id=W</code>、<code>agent_type=pi</code>、<code>compute_resources={}</code>。放置时还把 <code>environment_id</code> 更新为 <code>builtin</code>。</dd>
+      <dt>③ workspace_placements：给未来 runner 的交接单</dt>
+      <dd><code>desired_phase=running</code>，规格里是 <code>runtimeMode: "static"</code>，不带 <code>replicas</code>。首次写入 <code>spec_version=1</code>、<code>observed_version=0</code>，<code>observed_phase</code> 和 <code>endpoint</code> 均为空。0 是已观测的<strong>规格版本</strong>，不是 Pod 数。</dd>
+    </dl>
+    <p>剩下两张不是本次要创建的对象：<code>users</code> 已经记录了小王是谁；<code>environments</code> 中的 <code>builtin</code> 是迁移预置的内置环境。W 引用它们，不会为每个新工作区再建一名用户或一个环境。</p>
+    <details><summary>同一个 W 再写一次 placement，是否会多一行？</summary><p>不会。<code>workspace_id</code> 是主键。<a href="../control-plane/src/services/placement.ts">本地 SQL</a> 在冲突时更新期望、递增版本，不覆盖现有观测。注意，这不等于重复发 POST 只创建一个工作区：新的创建请求会生成新的工作区 ID。参照 <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/services/placement.ts#L84-L108">NAP 的 placeWorkspace</a>。</p></details>
+  </section>
+  <section id="query">
+    <div class="kicker">本仓实现 · 第二次请求</div>
+    <h2>查询：读到一条记录，等于 Agent 已经运行了吗？</h2>
+    <p>小王请求 <code>GET /api/workspaces?search=笔记本</code>。CP 仍先认证，然后调用 <a href="../control-plane/src/services/db/workspaces.ts"><code>listWorkspaces</code></a>，用 <code>WHERE w.user_id = $1</code> 限制范围，再按名称过滤。返回的是<strong>数组</strong>。小李即使输入相同搜索词，也不会在自己的结果中看到小王的 W。</p>
+    <div class="story"><strong>今天读到这里就够：</strong>如果创建接口成功返回，而本仓还没有 runner，小王能查到 W，状态是 <code>starting</code>。查列表不访问 Kubernetes，不写观测，也不会顺便把它改成 <code>running</code>。</div>
+    <details><summary>想验证自己读懂了吗？</summary><p>试回答：「希望运行」在哪张表？「看到运行」应该由谁报告？答案：前者是 <code>workspace_placements.desired_phase</code>；后者将由 runner 写回 <code>observed_phase</code>。现阶段只能证明前者。可阅读<a href="../control-plane/test/workspaces.test.mjs">对应的集成测试</a>看预期断言，不必执行。</p></details>
+  </section>
+  <section id="feedback">
+    <div class="kicker">下一阶段 · NAP 源码参照，本仓尚未实现</div>
+    <h2>Pod 不是 CP 建的，CP 又怎么知道它能用了？</h2>
+    <ol>
+      <li><strong>runner 比较。</strong>对 W，期望是 running，版本是 1 对 0。runner 在这条分支先按提供者能力准备工作区 token，再调用 <code>provider.apply</code>。内置 runner 的传输层直接读写 placement；收敛逻辑不用从网页接收一次“请创建 Pod”的回调。</li>
+      <li><strong>provider 落实。</strong>对全新的 static 工作区，先创建或接纳 RWO PVC，再确保 ClusterIP Service，最后创建单副本 Deployment。Deployment 的控制器体系负责补 Pod；Agent 容器把工作区卷挂到 <code>/workspace</code>。Service 先于 Deployment，能避免 Service 创建失败却先留下已运行的工作负载。</li>
+      <li><strong>runner 回报。</strong>apply 成功后重新 observe，把看到的阶段、端点及已应用的版本写回。<code>observed_version = 1</code> 表示规格已经应用，不等于 Agent Ready。Pod 和 Deployment 的变化也能触发 watch 加快回报；watch 不是另一条创建路径。</li>
+      <li><strong>CP 更新页面。</strong>状态投影读回 runner 的观测。static 的 Deployment 达到就绪副本数且 Service 存在时，可报告 <code>running</code> 和 <code>readyReplicaIds: [0]</code>；已就绪却缺 Service 时会报错，而不是因为有 Pod 就假定可访问。页面的 running 是平台状态，也不能证明某个模型凭证能成功回答。</li>
+    </ol>
+    <div class="story"><strong>自测：</strong>W 的 <code>spec_version</code> 和 <code>observed_version</code> 都是 1，但就绪副本还是 0。这矛盾吗？</div>
+    <details><summary>看答案与源码</summary><p>不矛盾。提交给 Kubernetes 的 Deployment 可以已存在，容器却还没有通过就绪探针。版本相等回答“这版规格有没有应用”，就绪回答“现在能不能接流量”。</p><p>核对 <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/internal/env-runner-core/reconcile.ts#L183-L208">runner 的版本比较与回写</a>、<a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/internal/k8s-provider/static-workload.ts#L110-L148">static 资源创建顺序</a>、<a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/internal/k8s-provider/static-workload.ts#L250-L275">就绪和 Service 判断</a>、<a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/services/env-projection.ts">CP 状态投影</a>。</p></details>
+  </section>
+  <section id="next">
+    <h2>以后再读：NAP 怎样把网页的一句话送到 W？</h2>
+    <p>工作区创建和聊天是两笔不同的请求。下一条阅读线只追 <code>POST /api/workspaces/:id/chat</code>：谁检查访问权，谁选择 Agent 地址，谁把请求送到你熟悉的 Agent <code>/chat</code>。等它走通，再读会话租约、停启和删除。不要把「创建路径不直接建 Pod」误读成「整个控制面从不访问 Kubernetes」；内置工作区的销毁就是另一条路径。</p>
+    <details><summary>预留书签（本课不必读）</summary><p><a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/routes/workspaces/chat.ts">工作区聊天路由</a> → <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/services/chat/executeChat.ts">executeChat</a>。想自己动手复刻时，再用<a href="nap-rebuild-tutorial.html">分步实现教程</a>；它不是本课的前置材料。</p></details>
+  </section>
+</main></body>
+</html>

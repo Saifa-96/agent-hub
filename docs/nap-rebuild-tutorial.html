@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NAP 复刻教程：从 pi-agent 到完整工作区控制闭环</title>
+  <style>
+    :root {
+      --bg: #f5f7fb;
+      --card: #ffffff;
+      --ink: #162335;
+      --muted: #4b5d73;
+      --border: #d5deea;
+      --cp: #1f5f99;
+      --cp-bg: #eaf3fc;
+      --db: #5b3b96;
+      --db-bg: #f1edfb;
+      --runner: #8c4d13;
+      --runner-bg: #fdf2e6;
+      --k8s: #156d57;
+      --k8s-bg: #e7f6f1;
+      --warn: #8a2c24;
+      --warn-bg: #fdeeed;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.68 -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif;
+    }
+    main { max-width: 960px; margin: 0 auto; padding: 32px 18px 60px; }
+    h1 { margin: 0 0 8px; font-size: clamp(24px, 3.6vw, 34px); line-height: 1.25; }
+    h2 { margin: 0 0 10px; font-size: 21px; line-height: 1.35; }
+    h3 { margin: 18px 0 6px; font-size: 17px; }
+    p { margin: 8px 0; }
+    ul, ol { margin: 8px 0; padding-left: 22px; }
+    li { margin: 4px 0; }
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 13.5px;
+    }
+    code {
+      background: #edf1f7;
+      padding: 1px 5px;
+      border-radius: 4px;
+      overflow-wrap: anywhere;
+    }
+    pre {
+      margin: 10px 0;
+      padding: 12px 14px;
+      background: #141e2b;
+      color: #e9f0f8;
+      border-radius: 8px;
+      overflow-x: auto;
+      line-height: 1.5;
+    }
+    pre code { background: none; padding: 0; color: inherit; }
+    a { color: #175788; text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    .lead { color: var(--muted); font-size: 15.5px; }
+    nav {
+      position: sticky;
+      top: 0;
+      z-index: 5;
+      margin: 18px 0 22px;
+      padding: 10px 14px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(6px);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      font-size: 14px;
+    }
+    nav a { margin-right: 12px; font-weight: 600; white-space: nowrap; }
+    section {
+      margin: 22px 0;
+      padding: 20px 22px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+    .tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      margin-bottom: 6px;
+    }
+    .tag-cp { background: var(--cp-bg); color: var(--cp); }
+    .tag-db { background: var(--db-bg); color: var(--db); }
+    .tag-runner { background: var(--runner-bg); color: var(--runner); }
+    .tag-k8s { background: var(--k8s-bg); color: var(--k8s); }
+    .pipeline {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin: 14px 0;
+    }
+    @media (max-width: 740px) {
+      .pipeline { grid-template-columns: 1fr; }
+    }
+    .node {
+      padding: 12px;
+      border-radius: 10px;
+      border: 2px solid;
+      font-size: 14px;
+    }
+    .node strong { display: block; font-size: 15px; margin-bottom: 4px; }
+    .node-cp { background: var(--cp-bg); border-color: var(--cp); }
+    .node-db { background: var(--db-bg); border-color: var(--db); }
+    .node-runner { background: var(--runner-bg); border-color: var(--runner); }
+    .node-k8s { background: var(--k8s-bg); border-color: var(--k8s); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 12px 0;
+      font-size: 14px;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 8px 10px;
+      text-align: left;
+      vertical-align: top;
+    }
+    th { background: #f0f4f9; font-weight: 700; }
+    .box {
+      margin: 12px 0;
+      padding: 12px 14px;
+      border-radius: 8px;
+      font-size: 14.5px;
+    }
+    .box-do { background: var(--k8s-bg); border-left: 4px solid var(--k8s); }
+    .box-trap { background: var(--warn-bg); border-left: 4px solid var(--warn); }
+    .box-src { background: #f2f5f9; border-left: 4px solid #6b7d93; font-size: 13.5px; }
+    .check { font-weight: 700; color: var(--k8s); }
+  </style>
+</head>
+<body>
+<main>
+  <h1>NAP 复刻教程：你一点点把平台写出来</h1>
+  <p class="lead">从一个内置 static 工作区追踪 NAP 的控制闭环。<strong>本仓只写到第 2 步：创建、查询并记录运行期望。</strong>第 3–7 步是后续设计，不是已经提供的服务。下面区分本地实现与 NAP <code>21a7476</code> 参照；本地数据库是独立学习基线，不是完整 NAP 数据库的替代品。</p>
+  <p>第一次读 CP，建议先看<a href="nap-control-plane.html#create">小王的两次请求</a>，再用本页核对各阶段的职责。</p>
+
+  <nav aria-label="章节导航">
+    <a href="#overview">0. 全景与铁律</a>
+    <a href="#step-1">第 1 步：本仓的表</a>
+    <a href="#step-2">第 2 步：本仓的创建与查询</a>
+    <a href="#step-3">第 3 步：K8s Provider</a>
+    <a href="#step-4">第 4 步：Runner 收敛</a>
+    <a href="#step-5">第 5 步：状态投影</a>
+    <a href="#step-6">第 6 步：Chat 穿过 CP</a>
+    <a href="#step-7">第 7 步：启停与销毁</a>
+    <a href="#later">后续扩展位置</a>
+  </nav>
+
+  <!-- ==================== 0. 全景与铁律 ==================== -->
+  <section id="overview">
+    <h2>0. 先看懂 NAP 的“控制反转”，才不会写歪</h2>
+    <p>
+      你现在手里已经有了一个无状态容器镜像 <code>agents/pi</code>：只要有人把一块持久卷挂到它的 <code>/workspace</code>，
+      它就能提供 <code>GET /health</code> 和 <code>POST /chat</code>，会话记录也自动落在那块卷的 <code>/workspace/.home/.pi/agent/sessions/</code> 里。
+    </p>
+    <p>
+      <strong>初学者最容易写歪的一步</strong>：写一个 <code>POST /api/workspaces</code> 接口，在接口函数里直接调用 Kubernetes API 创建 PVC 和 Pod。
+      <strong>NAP 严禁这么做。</strong>在 NAP 里，控制面（CP）创建、停止工作区时<strong>不直接调用 K8s 创建或缩容 Pod</strong>，而是写一张数据库队列表 <code>workspace_placements</code>，这在 NAP 源码注释里叫 <strong>Control inversion（控制反转）</strong>：
+    </p>
+
+    <div class="pipeline">
+      <div class="node node-cp">
+        <strong>① Control Plane (CP)</strong>
+        只管业务与权限。收到请求后写 <code>workspaces</code> 和 <code>workspace_placements</code> 的<strong>期望列</strong>（<code>desired_phase</code>、<code>spec</code>、<code>spec_version</code>）。
+      </div>
+      <div class="node node-db">
+        <strong>② PostgreSQL 账本</strong>
+        交接边界。左边只写“我想要什么”，右边只写“我看到了什么”（<code>observed_phase</code>、<code>observed_version</code>、<code>endpoint</code>）。
+      </div>
+      <div class="node node-runner">
+        <strong>③ env-runner</strong>
+        干活的手臂。周期扫描 + K8s Watch：发现实际状态落后于期望版本或阶段，就调用 Provider 操作 K8s，并把观测结果写回账本。
+      </div>
+      <div class="node node-k8s">
+        <strong>④ K8s 工作区三件套</strong>
+        每个 static 工作区固定对应：1 块 RWO <code>PVC</code> + 1 个 ClusterIP <code>Service</code> + 1 个单副本 <code>Deployment</code>（跑你的 <code>pi</code> 镜像）。
+      </div>
+    </div>
+
+    <div class="box box-trap">
+      <strong>为什么必须拆成这四格？</strong>
+      当以后你要支持“远程集群（BYOI）”时，CP 根本连不上对方的 K8s API。正因为 CP 只写数据库表，内置集群的 runner 直连数据库（<code>DbTransport</code>）、远程集群的 runner 走 HTTP 拉取同一份表（<code>HttpTransport</code>），两边的核心收敛代码 <code>reconcile.ts</code> 一行都不用改。
+    </div>
+  </section>
+
+  <!-- ==================== 第 1 步 ==================== -->
+  <section id="step-1">
+    <span class="tag tag-db">本仓已写 · PostgreSQL</span>
+    <h2>第 1 步：五张表，只有三张会在创建工作区时新增行</h2>
+    <p><a href="../control-plane/migrations/001_basic_workspaces.sql">基础迁移</a>中，<code>users</code> 提供已有所有者，<code>environments</code> 提供内置目标环境。创建工作区不会另外创建用户或环境。</p>
+    <table><thead><tr><th scope="col">本次写入的表</th><th scope="col">用同一个工作区 ID 回答什么问题？</th></tr></thead><tbody>
+      <tr><td>workspaces</td><td>谁的工作区？名称是什么？对外状态是什么？</td></tr>
+      <tr><td>workspace_config</td><td>用哪种 Agent、什么资源配置、放在哪个环境？</td></tr>
+      <tr><td>workspace_placements</td><td>期望运行什么规格？runner 已经报告了什么？一工作区一行，期望和观测分列。</td></tr>
+    </tbody></table>
+    <p>另外，迁移器使用 <code>schema_migrations</code> 记录执行过的迁移，它不是第六个业务对象。本阶段没有 Store Adapter，数据库入口是 <a href="../control-plane/src/services/db/pool.ts">pg.Pool</a>。<a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/migrations/120_byoi_environments.sql#L53-L78">对照 NAP placement 定义</a>。</p>
+  </section>
+
+  <section id="step-2">
+    <span class="tag tag-cp">本仓已写 · HTTP → 数据库</span>
+    <h2>第 2 步：创建并查询一个私有 pi 工作区</h2>
+    <p>先读<a href="../control-plane/src/routes/workspaces/write.ts">本地写路由</a>。<code>POST /api/workspaces</code> 接受最小请求 <code>{"name":"笔记本"}</code>。所有者来自认证身份，不接受客户端自报；环境仅支持 builtin。</p>
+    <ol>
+      <li>先由 <a href="../control-plane/src/services/placement-decision.ts"><code>chooseEnvironment</code></a> 选定可见的内置环境，再由 <code>createWorkspace</code> 在自己的事务中插入工作区及 pi 配置。</li>
+      <li><a href="../control-plane/src/services/placement.ts"><code>placeWorkspace</code></a> 写入 <code>desired_phase=running</code>、<code>spec_version=1</code> 和 <code>observed_version=0</code>。static 规格包含 <code>agentType</code>、<code>resources</code>、<code>version</code>、<code>runtimeMode</code>，不带 replicas。</li>
+      <li>显式更新 <code>status=starting</code>，按 ID 读回工作区，成功返回 201。<code>GET /api/workspaces</code> 只列出调用者拥有的记录；查询不会创建 Pod，也不会把状态推到 running。</li>
+    </ol>
+    <div class="box box-src"><strong>对照：</strong><a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/routes/workspaces/write.ts#L100-L198">NAP 原版创建路由</a>先选环境，处理模板等配置，写 placement 后再标记 starting。当前版遵循同样的步骤和事务边界，但只实现普通用户、builtin、static、pi 分支。<a href="nap-control-plane.html#query">例子：小李能查到小王的工作区吗？</a></div>
+    <div class="box box-do"><strong>本仓到此为止。</strong>可以对照<a href="../control-plane/test/workspaces.test.mjs">验收用例</a>阅读预期值。还没有 runner、K8s provider 或 CP 聊天代理；后面的步骤不是运行报告。</div>
+  </section>
+
+  <section id="step-3">
+    <span class="tag tag-k8s">第 3 步 · K8s Provider（StaticWorkload）</span>
+    <h2>第 3 步：写 <code>StaticWorkload</code> —— 把一个 <code>workspaceId</code> 变成 K8s 三件套</h2>
+    <p>
+      在写循环之前，先把“给你一个 <code>workspaceId</code>，怎么在 K8s 里建、查、停、删”写成独立模块。
+      这一层只认识 K8s API，<strong>不认识 PostgreSQL</strong>。
+    </p>
+
+    <div class="box box-src">
+      <strong>NAP 源码对照：</strong>
+      <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/internal/k8s-provider/support.ts#L31-L78"><code>support.ts:31-78</code>（命名与标签）</a> ·
+      <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/internal/k8s-provider/static-workload.ts#L110-L300"><code>static-workload.ts:110-300</code></a> ·
+      <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/internal/k8s-provider/workspace-spec.ts#L80-L280"><code>workspace-spec.ts:80-280</code>（Pod 模板）</a>
+    </div>
+
+    <h3>1. 统一的命名与标签（不要自己发明格式）</h3>
+    <ul>
+      <li>前缀假设设为 <code>ah</code>（NAP 默认是 <code>tos</code>）：Deployment 与 Service 同名 <code>ah-&lt;wsId&gt;</code>，PVC 名为 <code>ah-&lt;wsId&gt;-workspace</code>。</li>
+      <li>三个对象全部打上相同标签：<code>{ app: 'ah', component: 'workspace', 'workspace-id': wsId }</code>。</li>
+    </ul>
+
+    <h3>2. <code>create()</code> 的严格顺序（NAP 踩过真坑的地方）</h3>
+    <ol>
+      <li><strong>先建 RWO PVC</strong>（用 <code>createOrAdopt</code>：遇到 HTTP 409 已存在就接纳，保证重入幂等）。</li>
+      <li><strong>再建 ClusterIP Service</strong>（端口 <code>3001</code>，selector 指向上述三个标签）。<em>为什么要先建 Service 再建 Deployment？</em>因为 ClusterIP 地址池可能满；如果先建了 Deployment 而 Service 失败，<code>observe()</code> 会看到 Deployment 已存在而不再走新建分支，留下一个永远连不上的孤儿 Pod。</li>
+      <li><strong>最后建单副本 Deployment</strong>：
+        <ul>
+          <li>容器名固定 <code>agent</code>，镜像用你的 <code>agent-hub/pi:...</code>，端口 <code>3001</code>。</li>
+          <li><code>volumeMounts</code>：把名为 <code>workspace</code> 的卷挂到 <strong><code>/workspace</code></strong>；<code>volumes</code>：<code>claimName: ah-&lt;wsId&gt;-workspace</code>。</li>
+          <li>环境变量注入 <code>WORKSPACE_DIR=/workspace</code>（以及当前阶段模型所需的 Secret 引用，如 <code>PI_API_KEY</code>、<code>PI_MODEL_PROVIDER</code>）。</li>
+          <li>设置 <code>securityContext: { fsGroup: 1000, fsGroupChangePolicy: 'OnRootMismatch' }</code>（确保非 root 的 <code>node</code> 用户对新挂载的块存储卷有写权限）和 <code>enableServiceLinks: false</code>。</li>
+          <li>加上指向 <code>:3001/health</code> 的 <code>readinessProbe</code>。</li>
+        </ul>
+      </li>
+    </ol>
+
+    <h3>3. <code>observe()</code> 怎么判断状态？</h3>
+    <ul>
+      <li>查不到 Deployment → 返回 <code>{ phase: 'unknown' }</code>（注意不是 <code>stopped</code>，<code>unknown</code> 代表“还没建出来”）。</li>
+      <li><code>spec.replicas === 0</code> → <code>stopped</code>。</li>
+      <li><code>readyReplicas &gt;= replicas</code> 且 Service 存在 → <code>running</code>，同时回报 <code>endpoint: { address: 'ah-&lt;wsId&gt;.&lt;ns&gt;.svc.cluster.local:3001', readyReplicaIds: [0] }</code>（若缺 Service 则报 <code>error</code>）。</li>
+      <li>其余正在拉镜像或健康检查未通过 → <code>starting</code>（若 <code>Progressing=False</code> 则 <code>error</code>）。</li>
+    </ul>
+
+    <div class="box box-do">
+      <strong>你动手写什么：</strong>在一个独立包（如 <code>internal/k8s-provider</code>）里实现 <code>StaticWorkload</code> 的 <code>apply / stop / start / destroy / observe</code>。<br>
+      <span class="check">自检标准：</span>写一个 10 行的小命令行脚本直接调 <code>workload.apply('test01', ...)</code>，在本地 k3d 里能看到 PVC、Service、Deployment 依次出现，Pod <code>1/1 Ready</code>，再调一次 <code>apply</code> 不会报 409 崩溃。测完调 <code>destroy('test01')</code> 三个对象干干净净消失。
+    </div>
+  </section>
+
+  <!-- ==================== 第 4 步 ==================== -->
+  <section id="step-4">
+    <span class="tag tag-runner">第 4 步 · env-runner 收敛循环</span>
+    <h2>第 4 步：写 <code>reconcilePlacement</code> —— 把数据库期望变成 K8s 现实</h2>
+    <p>现在左边有第 2 步的数据库表，右边有第 3 步的 <code>StaticWorkload</code>。你只需要写中间那段纯粹的对齐逻辑。</p>
+
+    <div class="box box-src">
+      <strong>NAP 源码对照：</strong>
+      <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/internal/env-runner-core/reconcile.ts#L151-L233"><code>internal/env-runner-core/reconcile.ts:151-233</code></a> ·
+      <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/env-runner-k8s/src/db-transport.ts"><code>env-runner-k8s/src/db-transport.ts</code></a>
+    </div>
+
+    <p>严格按 NAP 的分支优先级写 <code>reconcilePlacement(p, current)</code>（顺序不能乱）：</p>
+    <pre><code>1. if (p.desired_phase === 'deleted')
+     → provider.destroy(id) → 删除 placement 行 → 返回 'destroy'
+
+2. const exists = current.phase !== 'unknown'
+   if (p.desired_phase === 'stopped')
+     → 若 exists 且 current.phase !== 'stopped'：调 provider.stop(id)，再 observe 写回
+     → 否则只按需更新观测列（注意：停机期间绝不应用 spec 变更，防止把用户停掉的机器唤醒！）
+
+3. // 走到这里说明 desired_phase === 'running'
+   if (p.spec_version > (p.observed_version ?? 0))
+     → provider.apply(id, spec)
+     → 重新 observe，并把 observed_version 写为 p.spec_version！
+
+4. if (current.phase !== 'running')
+     → 若 !exists：provider.apply(id, spec)，写回 observed_version = p.spec_version
+     → 若 current.phase === 'stopped'：provider.start(id)，写回当前观测
+     → 若是 starting / pending / error：正处于启动途中或故障，只记录观测，不重复创建
+
+5. 已收敛 → 只在观测值有变化时写回数据库</code></pre>
+
+    <p><strong>再配一个 K8s Watch 加速器：</strong>按 NAP <code>provider.watch()</code> 的设计，监听 Pod 和 Deployment 变化时<strong>不要在 Watch 回调里直接做 apply</strong>——Watch 只做一件事：重新调一次 <code>observe(wsId)</code> 把最新状态（比如 Pod 从 <code>starting</code> 变成 <code>running</code> 的那一秒）立即写回 <code>workspace_placements</code>。真正的创建/缩容动作永远只由周期循环 <code>reconcileOnce</code> 执行。</p>
+
+    <div class="box box-do">
+      <span class="check">自检标准：</span>启动你的 runner 进程，再调用第 2 步的 <code>POST /api/workspaces</code>。不碰 kubectl，几秒后去查 <code>workspace_placements</code> 表：先看到 <code>observed_version</code> 从 <code>0</code> 追平到 <code>1</code>、<code>observed_phase='starting'</code>；等 Pod 健康检查通过后，自动变成 <code>observed_phase='running'</code> 且 <code>readyReplicaIds=[0]</code>。
+    </div>
+  </section>
+
+  <!-- ==================== 第 5 步 ==================== -->
+  <section id="step-5">
+    <span class="tag tag-cp">第 5 步 · CP 状态投影</span>
+    <h2>第 5 步：写 <code>runEnvProjection</code> —— 让业务表看到 Runner 的汇报</h2>
+    <p>
+      第 4 步结束后，<code>workspace_placements.observed_phase</code> 已经是 <code>running</code> 了，但第 2 步里 <code>workspaces.status</code> 还停留在乐观写入的 <code>starting</code>。
+      谁来把这两张表对齐？在 NAP 里是 CP 内部的一个定时投影函数 <code>runEnvProjection</code>。
+    </p>
+
+    <div class="box box-src">
+      <strong>NAP 源码对照：</strong>
+      <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/services/env-projection.ts#L31-L117"><code>control-plane/src/services/env-projection.ts:31-117</code></a>
+    </div>
+
+    <ul>
+      <li>CP 仍旧不查 K8s，只查自己的数据库：联表读出 <code>workspaces.status</code> 和 <code>workspace_placements.observed_phase</code>。</li>
+      <li>用 <code>mapObservedToStatus(observed_phase, isBuiltin=true)</code> 映射：<code>running → running</code>，<code>stopped → stopped</code>，<code>error → error</code>，<code>pending/starting → starting</code>。</li>
+      <li>发现和 <code>workspaces.status</code> 不一致，就 <code>UPDATE workspaces SET status = ...</code>。</li>
+    </ul>
+
+    <div class="box box-do">
+      <span class="check">自检标准：</span>沿用本地已有的 <code>GET /api/workspaces</code>，在所有者的列表中找到对应 ID。实现投影之后再次查询，能亲眼看到返回的 JSON 从 <code>status: "starting"</code> 自动跳成 <code>status: "running"</code>。至此，<strong>控制面 → 数据库 → Runner → K8s → 数据库 → 控制面</strong> 的完整状态闭环打通了！
+    </div>
+  </section>
+
+  <!-- ==================== 第 6 步 ==================== -->
+  <section id="step-6">
+    <span class="tag tag-cp">第 6 步 · Chat 数据面穿过 CP</span>
+    <h2>第 6 步：写 <code>POST /api/workspaces/:id/chat</code> —— 唤醒、寻址、SSE 落库</h2>
+    <p>浏览器永远不直接连 Agent Pod 的 3001 端口，而是请求 CP。CP 在这一步把你的无状态 <code>pi-agent</code> 串进平台：</p>
+
+    <div class="box box-src">
+      <strong>NAP 源码对照：</strong>
+      <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/routes/workspaces/chat.ts"><code>routes/workspaces/chat.ts</code></a> ·
+      <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/services/chat/executeChat.ts#L129-L215"><code>services/chat/executeChat.ts:129-215</code></a> ·
+      <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/lib/workspace-address.ts#L47-L98"><code>lib/workspace-address.ts:47-98</code></a> ·
+      <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/lib/sse.ts#L436"><code>lib/sse.ts</code> (<code>createInterceptedSSEResponse</code>)</a>
+    </div>
+
+    <ol>
+      <li><strong>鉴权与会话租约：</strong>确认当前用户有权访问该 workspace；如果是续聊已有 <code>session_id</code>，在数据库的 <code>sessions</code> 表上抢占该会话的 turn 租约（冲突返回 <code>409</code>），防止两个人或两次双击同时写坏同一段会话。</li>
+      <li><strong>按需自动唤醒（Auto-start）：</strong>如果工作区当前是 <code>stopped</code>，CP 触发启动流程并轮询 Agent 的 <code>/health</code> 直到通过（冷启动预算 ~90s）。</li>
+      <li><strong>计算 Agent 地址：</strong>对内置 static 工作区，集群内地址就是 <code>http://ah-&lt;wsId&gt;.&lt;ns&gt;.svc.cluster.local:3001</code>。（如果你本地开发时把 CP 跑在宿主机、Agent 跑在 k3d 里，可以只在这一个地址解析函数里留一个本地开发端口映射开关，业务代码不动。）</li>
+      <li><strong>转发并拦截 SSE 流：</strong>CP 向 <code>${address}/chat</code> 发起 <code>POST</code>（注意：用独立超时 signal，<strong>不要</strong>把浏览器的断开信号直接绑上去，否则用户刷新网页就会把后台正在执行的轮次掐死）。CP 一边把收到的 <code>UniversalEvent</code> 原样流给浏览器，一边在看到 <code>session.started</code>、<code>item.completed</code>、<code>session.ended</code> 时把会话与完整消息存入 PostgreSQL 的 <code>sessions</code> / <code>messages</code> 表，并在结束时释放租约。</li>
+    </ol>
+
+    <div class="box box-do">
+      <span class="check">自检标准：</span>把你的 <code>ui-dev</code> 指向 CP 的聊天接口完成两轮对话。然后<strong>手动删掉 K8s 里的那个 Pod</strong>：
+      ① 打开网页历史列表，从 CP 数据库依然能读出刚才的对话记录；
+      ② 等 Deployment 自动补出新 Pod 后，带着原 <code>session_id</code> 发第三句话，新 Pod 挂载原 PVC 从磁盘恢复 pi 原生日志，准确接上第一轮的上下文！
+    </div>
+  </section>
+
+  <!-- ==================== 第 7 步 ==================== -->
+  <section id="step-7">
+    <span class="tag tag-cp">第 7 步 · 启停与销毁边界</span>
+    <h2>第 7 步：补齐 Stop / Start / Delete —— 验收你对 PVC 生死的控制</h2>
+    <p>最后把工作区生命周期的另外三个按钮补齐，你会彻底看清 NAP 为什么要区分这几个动作：</p>
+
+    <div class="box box-src">
+      <strong>NAP 源码对照：</strong>
+      <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/services/workspace-lifecycle.ts#L22-L81"><code>services/workspace-lifecycle.ts:22-81</code></a> ·
+      <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/services/workspace-reconcile.ts#L135-L167"><code>services/workspace-reconcile.ts:135-167</code></a> ·
+      <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/internal/k8s-provider/static-workload.ts#L180-L248"><code>static-workload.ts:180-248</code></a>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>动作</th>
+          <th>CP 改数据库什么</th>
+          <th>Runner / Provider 对 K8s 做什么</th>
+          <th>PVC 与会话文件在不在？</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>Stop（停止）</strong><br><code>POST /:id/stop</code></td>
+          <td>置 <code>desired_phase = 'stopped'</code>，吊销旧 workspace token，标 <code>status = 'stopped'</code></td>
+          <td><code>StaticWorkload.stop()</code>：Deployment <code>replicas → 0</code>，并且<strong>删掉 ClusterIP Service</strong>（释放集群有限的虚拟 IP）</td>
+          <td><strong>在。</strong>PVC 原封不动保留，不占 CPU/内存。</td>
+        </tr>
+        <tr>
+          <td><strong>Start（重新启动）</strong><br><code>POST /:id/start</code></td>
+          <td>因原状态非 <code>running</code>，强制 <code>bumpWorkspaceSpec</code>（<code>spec_version + 1</code>），再置 <code>desired_phase = 'running'</code></td>
+          <td>Runner 看到版本差走 <code>apply()</code>：补建 Service，同名重建 Deployment（换新 token），挂载<strong>原来的那块 PVC</strong></td>
+          <td><strong>在。</strong>新 Pod 挂回原卷，pi 原生会话可继续 <code>findById + open</code>。</td>
+        </tr>
+        <tr>
+          <td><strong>Delete（销毁）</strong><br><code>DELETE /:id</code></td>
+          <td>内置环境直接调销毁并删 <code>workspaces</code> 行（级联清理 DB 记录）；远程环境置 <code>desired_phase = 'deleted'</code> 等 Runner 回收</td>
+          <td><code>StaticWorkload.destroy()</code>：并发删除 Deployment、Service <strong>以及那块工作区 PVC</strong>（和 token Secret）</td>
+          <td><strong>不在了。</strong>这是工作区数据的真正终点。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <div class="box box-do">
+      <span class="check">终极通关验收：</span>对同一个工作区依次执行 <code>创建 → 聊两句 → Stop（确认 0 Pod、无 Service、PVC 仍在）→ Start（确认新 Pod 起来、原 PVC UID 没变）→ 接着原 session_id 聊第三句成功 → Delete（确认 Deployment/Service/PVC 全部清空）</code>。走完这一圈，你就拥有了一个五脏俱全、骨架与 NAP 完全一致的微缩 Agent Platform。
+    </div>
+  </section>
+
+  <!-- ==================== 后续扩展 ==================== -->
+  <section id="later">
+    <h2>8. 当这 7 步跑通后，剩下的概念会自动各就各位</h2>
+    <p>前面让你觉得乱的那些高级概念，其实全是在上面这根主干上挂接的“可选插头”，千万不要在第 1～7 步里提前写它们：</p>
+    <ul>
+      <li><strong>多个独立 C 端用户（App Spec）</strong>：只是在调用第 2 步之前加一张 <code>(client_id, agent, user_id) → workspace_id</code> 映射表——小王第一次来调一次第 2 步得工作区 A，小李第一次来调一次第 2 步得工作区 B。底层完全复用第 3～7 步。</li>
+      <li><strong>网页浏览工作区文件（dufs）</strong>：只是在你的 <code>agents/pi</code> 镜像里多启一个监听本地 8000 端口的 <code>dufs /workspace</code> 子进程，CP 多加一条把文件请求转发给 Agent Pod <code>:3001</code> 的路由（Agent 自己的读写工具不经过它）。</li>
+      <li><strong>网页打开工作区终端（ttyd + tmux）</strong>：与 <code>dufs</code> 完全同构，不是独立 K8s sidecar，也不是 Agent 跑 Bash 工具的通道——只是在 Agent 镜像里打入 <code>ttyd</code> 和 <code>tmux</code>，入口多启一个工作在 <code>/workspace</code>、监听本地 7681 端口的子进程（<code>ttyd -W -a -p 7681 tmux ... new-session -A -s</code>）；浏览器 WebSocket 经 CP 鉴权后转到 Agent <code>:3001/terminal/ws</code>，再代理到 <code>localhost:7681</code>。Pod 存活时刷新网页靠 <code>tmux</code> 接回原 shell；换 Pod 后 <code>tmux</code> 进程随旧容器消失，落进 <code>/workspace</code> 的文件仍随 PVC 保留。源码：<a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/agents/claude-code/src/index.ts#L109-L130"><code>index.ts:109-130</code></a> · <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/agents/claude-code/src/server.ts#L396-L433"><code>server.ts:396-433</code></a> · <a href="https://github.com/neutree-ai/agent-platform/blob/21a74767b29e61eec7f430d1ac76b4b4ffdad9e8/control-plane/src/routes/workspaces/agent.ts#L840-L870"><code>routes/workspaces/agent.ts:840-870</code></a></li>
+      <li><strong>跨工作区共享文件夹（AFS）</strong>：只是在第 3 步的 Pod 模板里按开关多加一个 FUSE sidecar 容器，把授权目录挂到 <code>/mnt/afs/&lt;name&gt;</code>，完全不动主卷 <code>/workspace</code>。</li>
+      <li><strong>多副本弹性伸缩（AutoScalingWorkload）</strong>：只是在第 3 步的 <code>StaticWorkload</code> 旁边平行加一个兄弟类（用 StatefulSet + Headless Service + RWX PVC），第 4 步的 <code>reconcilePlacement</code> 甚至不用改结构。</li>
+      <li><strong>远程集群接入（BYOI）</strong>：只是把第 4 步 Runner 读写数据库的 <code>DbTransport</code> 换成走 HTTP + WebSocket 隧道的 <code>HttpTransport</code>。</li>
+    </ul>
+  </section>
+</main>
+</body>
+</html>
