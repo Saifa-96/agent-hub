@@ -1,7 +1,0 @@
-**
-!package.json
-!tsconfig.json
-!src/
-!src/**
-!migrations/
-!migrations/*.sql

@@ -3,7 +3,7 @@ import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import { streamSSE } from "hono/streaming";
 import type { UniversalEvent } from "@agent-hub/types";
-import { chat } from "./pi-agent.js";
+import { chat } from "./agent.js";
 import type { ChatRequest } from "./types.js";
 import { UniversalEventTranslator } from "./universal-events.js";
 

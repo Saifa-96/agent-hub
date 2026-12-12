@@ -33,6 +33,8 @@ test("create, place, then list only the owner's workspaces", {
     pool = db.pool;
     await db.initDb();
     await db.initDb();
+    const { getWorkspace } = await import("../src/services/db/workspaces.ts");
+    assert.equal(await getWorkspace("missing"), null);
     await pool.query(
         "INSERT INTO users(id, username, display_name) VALUES ('u1','one','One'), ('u2','two','Two')",
     );
@@ -48,6 +50,9 @@ test("create, place, then list only the owner's workspaces", {
     // A new route is protected without adding another path-specific auth middleware.
     app.get("/api/test-whoami", (c) => c.json(c.get("user").sub));
     assert.equal((await app.request(path)).status, 401);
+    for (const sub of ["system", "missing"]) {
+        assert.equal((await app.request(path, { headers: await headers(sub) })).status, 401);
+    }
     const asOne = await headers("u1");
     assert.equal((await app.request("/api/test-whoami")).status, 401);
     const who = await app.request("/api/test-whoami", { headers: asOne });
@@ -77,6 +82,8 @@ test("create, place, then list only the owner's workspaces", {
     const response = await post({ name: "Notebook" });
     assert.equal(response.status, 201);
     const ws = await response.json();
+    const { ApiWorkspaceSchema } = await import("../../internal/types/api.ts");
+    assert.deepEqual(ApiWorkspaceSchema.parse(ws), ws);
     assert.equal(ws.owner, "one");
     assert.equal(ws.status, "starting");
     const { rows } = await pool.query(

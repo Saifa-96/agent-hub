@@ -1,0 +1,6 @@
+**
+!control-plane/package.json
+!control-plane/tsconfig.json
+!control-plane/src/**/*.ts
+!control-plane/migrations/*.sql
+!internal/types/api.ts

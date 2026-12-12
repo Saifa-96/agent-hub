@@ -4,8 +4,8 @@
     "private": true,
     "type": "module",
     "scripts": {
-        "build": "tsc",
-        "start": "node dist/index.js",
+        "build": "tsc && node -e \"require('node:fs').cpSync('migrations','dist/control-plane/migrations',{recursive:true})\"",
+        "start": "node dist/control-plane/src/index.js",
         "typecheck": "tsc --noEmit",
         "test": "node --import tsx --test test/*.test.mjs"
     },

@@ -10,7 +10,7 @@ RUN npm install -g "$(node -p 'require("./package.json").packageManager')" \
 COPY tsconfig.base.json ./
 COPY agents/pi/tsconfig.json agents/pi/
 COPY agents/pi/src/ agents/pi/src/
-COPY internal/types/src/ internal/types/src/
+COPY internal/types/*.ts internal/types/
 
 RUN install -d -o node -g node -m 0700 /workspace /workspace/.home /workspace/.home/.pi /workspace/.home/.pi/agent
 ENV WORKSPACE_DIR=/workspace \

@@ -5,7 +5,7 @@
 ```text
 网页 → Next.js /api/chat → server.ts 收到 POST /chat
                                ↓
-                       pi-agent.ts 建立本轮会话
+                       agent.ts 建立本轮会话
                        新聊用默认 manager，续聊先 findById → open
                                ↓ subscribe 后调用 prompt
                        SDK 事件 → universal-events.ts 翻译
@@ -16,7 +16,7 @@
 ## 新聊：从“你好”到最后一帧
 
 1. **接收请求。** 网页发送 `{"message":"你好"}`，省略 `session_id`。[index.ts](../agents/pi/src/index.ts) 启动 Hono 应用，默认端口 3001。[server.ts](../agents/pi/src/server.ts) 的 `POST /chat` 先检查请求，缺少消息或消息为空串返回 HTTP 400，显式传入的 ID 若不是非空字符串也返回 400。通过检查后，路由打开 SSE 流，为这一轮创建翻译器，调用 `chat`。
-2. **建立会话并订阅。** [pi-agent.ts](../agents/pi/src/pi-agent.ts) 调用 `createAgentSession`，首轮由 SDK 选择默认 session manager。会话就绪后，`onStarted` 把原生 ID 记入活动集合，并先写出 `session.started`。随后 `session.subscribe` 注册回调，`session.prompt` 才派发这条消息，这样连第一个增量也能经回调送回路由。每个请求至多调用一次 prompt。如果附有图片，原图以 SDK image block 传入，成功写入 `<cwd>/.attachments/<sessionId>/` 的文件路径也附在提示文本里。
+2. **建立会话并订阅。** [agent.ts](../agents/pi/src/agent.ts) 调用 `createAgentSession`，首轮由 SDK 选择默认 session manager。会话就绪后，`onStarted` 把原生 ID 记入活动集合，并先写出 `session.started`。随后 `session.subscribe` 注册回调，`session.prompt` 才派发这条消息，这样连第一个增量也能经回调送回路由。每个请求至多调用一次 prompt。如果附有图片，原图以 SDK image block 传入，成功写入 `<cwd>/.attachments/<sessionId>/` 的文件路径也附在提示文本里。
 3. **把增量写回网页。** 路由在订阅回调中调用 [universal-events.ts](../agents/pi/src/universal-events.ts) 的 `translate`。首个文本增量产生 `item.started` 和 `item.delta`，后续增量共用同一 `item_id`。推理与正文分成不同条目，类型切换时先结束前一条。工具开始时发出调用条目，工具结束时分别发出完成的调用条目和结果条目，两者用 `call_id` 对应。每个 SDK 事件可产生零到多个对外事件。路由将这些事件的写入串行排队，每帧的 SSE 事件名都是 `message`，网页解析 `data` 里的 JSON，按其中的 `type` 分派。
 4. **结束本轮。** prompt 结束后，`chat` 在 `finally` 中退订并执行 `session.dispose()`。路由移除活动 ID，等排队的写入完成，由 `finalize()` 为尚未关闭的文本或推理条目补发 `item.completed`，最后发出 `session.ended`。正常结束时 `reason` 为 `completed`。网页可保留 `session.started` 给出的 ID，供下一次请求使用。
 
@@ -24,7 +24,7 @@
 
 收到轮末事件后，网页点“复用上次会话”，发送 `{"message":"继续","session_id":"<上轮 ID>"}`。路由先占用这个 ID，同一服务实例中，若已有该 ID 的轮次正在打开或执行，重叠请求在开流前得到 HTTP 409。
 
-新会话、续聊和附件写入共用服务启动时确定的工作目录（cwd）。`pi-agent.ts` 调用 `SessionManager.findById(WORKSPACE_DIR, id)` 在 SDK 默认会话目录查找日志，用 `SessionManager.open(path, undefined, WORKSPACE_DIR)` 打开并核对 ID，再把 manager 交给 `createAgentSession`。新对象带着上一轮历史进入相同的订阅、prompt 和翻译流程，`session.started` 仍携带原 ID。[对话测试](../agents/pi/test/chat.test.mjs)用离线模型把两轮输入回显为 `one|hold`，并检查两轮分别退订和释放了不同的 SDK 对象。
+新会话、续聊和附件写入共用服务启动时确定的工作目录（cwd）。`agent.ts` 调用 `SessionManager.findById(WORKSPACE_DIR, id)` 在 SDK 默认会话目录查找日志，用 `SessionManager.open(path, undefined, WORKSPACE_DIR)` 打开并核对 ID，再把 manager 交给 `createAgentSession`。新对象带着上一轮历史进入相同的订阅、prompt 和翻译流程，`session.started` 仍携带原 ID。[对话测试](../agents/pi/test/chat.test.mjs)用离线模型把两轮输入回显为 `one|hold`，并检查两轮分别退订和释放了不同的 SDK 对象。
 
 **错误看哪一层？** 未知 ID 通过了 HTTP 参数检查，因此响应是 HTTP 200 的 SSE。查找失败时尚未创建会话或调用 prompt，流里只有带原 ID 的 `error` 和 `session.ended`（`reason: "error"`）。若 prompt 抛错，或最后一条助手消息的 `stopReason` 为 `error`，服务同样按失败收尾：等已排队的事件写完，关闭剩余文本或推理条目，写出 `error`，再写结束事件。模型在首个增量前失败也不会触发服务重发 prompt。[冷恢复与失败测试](../agents/pi/test/persistence.test.mjs)核对了原生文件、事件顺序和模型调用次数。
 

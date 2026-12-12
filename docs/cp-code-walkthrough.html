@@ -40,7 +40,7 @@ serve({ fetch: app.fetch, port: Number(process.env.PORT || 3000) });</code></pre
     <p class="stage">点一次查询，从这里进入请求链</p>
     <h2>② CP 怎么知道查小王，而不是查小李？</h2>
     <p>网页请求 <code>GET /cp-api/workspaces</code>，<a href="../ui-dev/next.config.ts">Next.js 代理</a>转给 CP 的 <code>GET /api/workspaces</code>。这不是 3001 上的 pi 聊天服务。</p>
-    <p>在 <a href="../control-plane/src/app.ts">app.ts</a>，先看 <code>app.use("/*", ...)</code>。它是整个 CP 的用户认证中间件，不是专门挂在工作区路由上的。当前基础版没有公开路由，只实现 Bearer JWT 分支。它从请求头取出 <code>Bearer</code> token、验证签名和过期声明，再确认 <code>sub</code> 指向数据库里存在的非 system 用户。通过之后，真正连接到业务代码的是这两行：</p>
+    <p>在 <a href="../control-plane/src/app.ts">app.ts</a>，先看 <code>app.use("/*", ...)</code>。它是整个 CP 的用户认证中间件，不是专门挂在工作区路由上的。当前基础版没有公开路由，只实现 Bearer JWT 分支。它从请求头取出 <code>Bearer</code> token、调用 <a href="../control-plane/src/services/auth.ts">verifyToken</a> 验证签名和过期声明，再通过 <a href="../control-plane/src/services/db/users.ts">getUser</a> 确认 <code>sub</code> 指向数据库里存在的非 system 用户。通过之后，真正连接到业务代码的是这两行：</p>
     <pre><code>c.set("user", { sub: user.id, username: user.username });
 await next();</code></pre>
     <p><code>c</code> 是<strong>这一次请求</strong>的上下文。已认证用户就放在这里，不是两个浏览器共用的全局变量。<code>JWT_SECRET</code> 用于 CP 验证签名，不交给网页。</p>

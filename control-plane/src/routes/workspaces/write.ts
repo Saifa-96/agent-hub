@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { z } from "zod";
+import { WorkspaceCreateBodySchema } from "../../../../internal/types/api.js";
 import type { AppEnv } from "../../lib/types.js";
 import {
     createWorkspace,
@@ -11,15 +11,10 @@ import { placeWorkspace } from "../../services/placement.js";
 import { toApiWorkspace } from "./_shared.js";
 
 const write = new Hono<AppEnv>();
-const createBody = z.strictObject({
-    name: z.string().trim().min(1),
-    agent_type: z.literal("pi").optional(),
-    environment_id: z.string().optional(),
-});
 
 write.post("/", async (c) => {
     const currentUser = c.get("user");
-    const parsed = createBody.safeParse(
+    const parsed = WorkspaceCreateBodySchema.safeParse(
         await c.req.json().catch(() => undefined),
     );
     if (!parsed.success)
@@ -41,6 +36,7 @@ write.post("/", async (c) => {
     await updateWorkspace(workspace.id, { status: "starting" });
 
     const updated = await getWorkspace(workspace.id);
+    if (!updated) throw new Error("Workspace not found");
     return c.json(toApiWorkspace(updated, currentUser.username), 201);
 });
 

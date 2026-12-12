@@ -4,8 +4,8 @@
 
 ## 用一笔创建请求读懂它
 
-1. [app.ts](src/app.ts)：认证。调用者必须提供签名有效、带过期时间的 HS256 Bearer JWT，`sub` 对应 `users.id` 中已存在的普通业务身份（不接受 `system` 账户）。请求体不能指定所有者，也不能用一个可伪造的用户请求头代替认证。
-2. [write.ts](src/routes/workspaces/write.ts)：请求校验后首先调用 [chooseEnvironment](src/services/placement-decision.ts)。默认选 `builtin`，核对已登记且调用者可见的内置环境。未知、不可访问或尚不支持的远端目标返回 400，不创建工作区。
+1. [app.ts](src/app.ts)：认证入口。中间件调用 [verifyToken](src/services/auth.ts) 验签，再用 [getUser](src/services/db/users.ts) 查询身份。调用者必须提供签名有效、带过期时间的 HS256 Bearer JWT，`sub` 对应 `users.id` 中已存在的普通业务身份（不接受 `system` 账户）。请求体不能指定所有者，也不能用一个可伪造的用户请求头代替认证。
+2. [write.ts](src/routes/workspaces/write.ts)：用 [共享 API 契约](../internal/types/api.ts) 校验创建请求，然后调用 [chooseEnvironment](src/services/placement-decision.ts)。默认选 `builtin`，核对已登记且调用者可见的内置环境。未知、不可访问或尚不支持的远端目标返回 400，不创建工作区。
 3. [db/workspaces.ts](src/services/db/workspaces.ts)：`createWorkspace` 在自己的事务里写业务表和 `workspace_config`，一起提交或回滚。工作区的所有者来自认证身份，而不是聊天的 `session_id`。
 4. [placement.ts](src/services/placement.ts)：`buildWorkspaceSpec` 从已提交的工作区配置构造 static 规格，`placeWorkspace` 给同一个 `workspace_id` 写一份期望。首次是 `desired_phase='running'`、`spec_version=1`、`observed_version=0`，`observed_phase` 和 `endpoint` 都为空。static 的 `spec` 形如 `{"agentType":"pi","resources":{},"version":1,"runtimeMode":"static"}`，**不带 `replicas`**。再写已有 placement 时原子递增版本，不能覆盖 runner 的观测列。
 5. placement 成功后，写路由调用 `updateWorkspace(id, { status: "starting" })`，再 `getWorkspace(id)` 读回，返回 `201` 和工作区对象（`id`、`name`、`owner`、`status`、`created_at` 等）。**这里的 `starting` 是已受理，不是 Ready。** [read.ts](src/routes/workspaces/read.ts) 的 `GET /api/workspaces` 给当前用户列出自己的记录，可按 `search` 和 `limit` 筛选；异用户的私有工作区不出现在列表里。本阶段按上游的列表读取路径设计，不冒充已实现 K8s 实例状态查询。
@@ -23,12 +23,12 @@
 
 ## 独立镜像
 
-CP 没有加入根 pnpm workspace。构建上下文仅为 `control-plane/`：构建阶段在容器内用 npm 安装依赖、编译 TypeScript；最终镜像以 `node` 用户运行，包含生产依赖、编译产物和 SQL 迁移，不含前端、pi 或数据库。无需在宿主为 CP 安装 Node 包。本阶段直接依赖版本已固定，尚未提交本包的 `package-lock.json`，因此不能保证不同日期重建时传递依赖完全相同。
+CP 没有加入根 pnpm workspace。使用仓库根目录作为构建上下文，按 Dockerfile 的白名单读取 CP 和 `internal/types/api.ts`。构建阶段在容器内用 npm 安装依赖、编译 TypeScript；最终镜像以 `node` 用户运行，包含生产依赖、编译产物和 SQL 迁移，不含前端、pi 或数据库。无需在宿主为 CP 安装 Node 包。本阶段直接依赖版本已固定，尚未提交本包的 `package-lock.json`，因此不能保证不同日期重建时传递依赖完全相同。
 
 从仓库根目录单独构建：
 
 ```sh
-docker build -t agent-hub/cp ./control-plane
+docker build -f control-plane/Dockerfile -t agent-hub/cp .
 ```
 
 已有**专用** PostgreSQL 时，容器需要 `DATABASE_URL` 和 `JWT_SECRET`。数据库地址必须能从 CP 容器访问；`localhost` 通常指容器自己。没有专用数据库可以用下方的本地实验环境。

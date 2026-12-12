@@ -8,7 +8,7 @@
 !agents/pi/tsconfig.json
 !agents/pi/src/*.ts
 !internal/types/package.json
-!internal/types/src/*.ts
+!internal/types/*.ts
 **/.env*
 **/node_modules
 **/.git

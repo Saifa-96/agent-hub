@@ -15,7 +15,9 @@ services:
       timeout: 3s
       retries: 20
   cp:
-    build: .
+    build:
+      context: ..
+      dockerfile: control-plane/Dockerfile
     init: true
     depends_on:
       db:

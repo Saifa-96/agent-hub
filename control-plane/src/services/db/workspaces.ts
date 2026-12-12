@@ -1,16 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { pool } from "./pool.js";
 
-export interface Workspace {
-    id: string;
-    user_id: string;
-    name: string;
-    slug: string | null;
-    visibility: string;
-    is_system: boolean;
-    status: string;
-    created_at: Date;
-}
+import type { Workspace, WorkspaceConfig } from "./types.js";
 
 export async function createWorkspace(
     userId: string,
@@ -36,23 +27,21 @@ export async function createWorkspace(
     } finally {
         client.release();
     }
-    return getWorkspace(id);
+    const workspace = await getWorkspace(id);
+    if (!workspace) throw new Error("Workspace not found");
+    return workspace;
 }
 
-export async function getWorkspace(id: string): Promise<Workspace> {
+export async function getWorkspace(id: string): Promise<Workspace | null> {
     const { rows } = await pool.query<Workspace>(
         "SELECT * FROM workspaces WHERE id = $1",
         [id],
     );
-    if (!rows[0]) throw new Error("Workspace not found");
-    return rows[0];
+    return rows[0] ?? null;
 }
 
 export async function getWorkspaceConfig(id: string) {
-    const { rows } = await pool.query<{
-        agent_type: string;
-        compute_resources: Record<string, unknown>;
-    }>(
+    const { rows } = await pool.query<WorkspaceConfig>(
         "SELECT agent_type, compute_resources FROM workspace_config WHERE workspace_id = $1",
         [id],
     );
